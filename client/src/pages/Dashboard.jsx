@@ -1,6 +1,8 @@
 
 import { useMemo, useState } from 'react'
 import SQLCourses from './course'
+import Profile from './Profile'
+import MyProgress from './MyProgress';
 import {
   LayoutDashboard,
   BookOpen,
@@ -114,7 +116,7 @@ const weeklyActivity = [
   { day: 'Wed', value: 42 },
   { day: 'Thu', value: 78 },
   { day: 'Fri', value: 55 },
-  { day: 'Sat', value: 90 },
+  { day: 'Sat', value: 10 },
   { day: 'Sun', value: 30 },
 ]
 
@@ -219,7 +221,7 @@ function Dashboard() {
 
               <div>
                 <h1 className={`text-lg font-bold tracking-tight ${theme.text}`}>
-                  QueryCraft AI
+                  QueryCraft 
                 </h1>
                 <p className={`text-[11px] ${theme.subtle}`}>
                   SQL Learning Platform
@@ -431,7 +433,7 @@ function Dashboard() {
           {/* Page content */}
           <div className="mx-auto max-w-[1500px] p-4 sm:p-6 lg:p-9">
 
-            {activePage === 'Dashboard' ? (
+{activePage === 'Dashboard' ? (
   <DashboardHome
     theme={theme}
     isDark={isDark}
@@ -439,10 +441,11 @@ function Dashboard() {
     filteredActivities={filteredActivities}
   />
 ) : activePage === 'SQL Courses' ? (
-  <SQLCourses
-    theme={theme}
-    navigateTo={navigateTo}
-  />
+  <SQLCourses theme={theme} navigateTo={navigateTo} />
+) : activePage === 'Profile' ? (
+  <Profile isDark={isDark} />
+) : activePage === 'My Progress' ? (
+  <MyProgress isDark={isDark} />
 ) : (
   <SectionPlaceholder
     page={activePage}
@@ -450,11 +453,10 @@ function Dashboard() {
     navigateTo={navigateTo}
   />
 )}
-
             {/* Footer */}
             <footer className={`mt-10 border-t ${theme.border} py-5 text-center`}>
               <p className={`text-[11px] ${theme.subtle}`}>
-                QueryCraft AI · Learn SQL. Practice. Improve.
+                QueryCraft  · Learn SQL. Practice. Improve.
               </p>
             </footer>
           </div>
@@ -940,7 +942,7 @@ function SectionPlaceholder({ page, theme, navigateTo }) {
         </div>
 
         <p className={`mb-2 text-[10px] font-bold tracking-[0.18em] ${theme.subtle}`}>
-          QUERYCRAFT AI WORKSPACE
+          QUERYCRAFT WORKSPACE
         </p>
 
         <h1 className={`text-2xl font-bold ${theme.text}`}>
@@ -948,7 +950,7 @@ function SectionPlaceholder({ page, theme, navigateTo }) {
         </h1>
 
         <p className={`mt-3 text-sm leading-6 ${theme.muted}`}>
-          {descriptions[page] || 'Explore this section of QueryCraft AI.'}
+          {descriptions[page] || 'Explore this section of QueryCraft .'}
         </p>
 
         <div className={`mt-7 w-full rounded-xl border ${theme.border} ${theme.surfaceAlt} p-5`}>

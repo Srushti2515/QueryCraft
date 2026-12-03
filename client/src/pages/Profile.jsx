@@ -1,0 +1,489 @@
+
+import { useMemo, useState } from 'react';
+import {
+  UserRound,
+  Mail,
+  CalendarDays,
+  Flame,
+  Target,
+  Code2,
+  BookOpen,
+  Trophy,
+  Pencil,
+  Save,
+  X,
+  ChevronDown,
+  Clock3,
+} from 'lucide-react';
+
+const demoProfile = {
+  name: 'Your Name',
+  username: 'sql_learner',
+  email: 'you@example.com',
+  bio: 'Learning SQL, databases and building problem-solving skills.',
+  level: 'Beginner',
+};
+
+const getActivityCount = (date, index) => {
+  // Deterministic demo activity. Replace with API data later.
+  const day = date.getDay();
+  const value = (index * 7 + date.getDate() * 3 + date.getMonth() * 11) % 10;
+
+  if (day === 0 || value < 4) return 0;
+  if (value < 6) return 1;
+  if (value < 8) return 2;
+  if (value === 8) return 3;
+  return 4;
+};
+
+function Profile({ isDark = false }) {
+  const [profile, setProfile] = useState(demoProfile);
+  const [formData, setFormData] = useState(demoProfile);
+  const [editing, setEditing] = useState(false);
+  const [selectedYear, setSelectedYear] = useState(2026);
+
+  const colors = isDark
+    ? {
+        page: 'bg-[#101A24] text-[#E8EEF3]',
+        card: 'bg-[#172431] border-[#293846]',
+        muted: 'text-[#9AAAB8]',
+        input: 'bg-[#101A24] border-[#344555] text-[#E8EEF3]',
+        empty: '#263541',
+      }
+    : {
+        page: 'bg-[#F4F6F8] text-[#19324D]',
+        card: 'bg-white border-[#E1E7EC]',
+        muted: 'text-[#718096]',
+        input: 'bg-white border-[#D7E0E7] text-[#19324D]',
+        empty: '#E8EDF0',
+      };
+
+  const activityDays = useMemo(() => {
+    const start = new Date(selectedYear, 0, 1);
+    const end = new Date(selectedYear, 11, 31);
+
+    // Start on Sunday so the calendar forms complete weeks.
+    const calendarStart = new Date(start);
+    calendarStart.setDate(start.getDate() - start.getDay());
+
+    const calendarEnd = new Date(end);
+    calendarEnd.setDate(end.getDate() + (6 - end.getDay()));
+
+    const days = [];
+    const cursor = new Date(calendarStart);
+
+    while (cursor <= calendarEnd) {
+      const date = new Date(cursor);
+      const index = days.length;
+      const count =
+        date.getFullYear() === selectedYear
+          ? getActivityCount(date, index)
+          : 0;
+
+      days.push({ date, count });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+
+    return days;
+  }, [selectedYear]);
+
+  const totalActivities = activityDays.reduce(
+    (total, day) => total + day.count,
+    0
+  );
+
+  const activeDays = activityDays.filter((day) => day.count > 0).length;
+
+  const getStreaks = () => {
+    let longest = 0;
+    let current = 0;
+
+    activityDays.forEach((day) => {
+      if (day.count > 0) {
+        current += 1;
+        longest = Math.max(longest, current);
+      } else {
+        current = 0;
+      }
+    });
+
+    return { longest };
+  };
+
+  const { longest } = getStreaks();
+
+  const getLevelColor = (count) => {
+    if (count === 0) return colors.empty;
+    if (count === 1) return '#B7E4C7';
+    if (count === 2) return '#74C69D';
+    if (count === 3) return '#38A169';
+    return '#176B3A';
+  };
+
+  const saveProfile = () => {
+    setProfile(formData);
+    setEditing(false);
+  };
+
+  const cancelEditing = () => {
+    setFormData(profile);
+    setEditing(false);
+  };
+
+  const updateField = (field, value) => {
+    setFormData((previous) => ({
+      ...previous,
+      [field]: value,
+    }));
+  };
+
+  const monthLabels = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  return (
+    <div className={`min-h-screen p-4 sm:p-6 lg:p-8 ${colors.page}`}>
+      <div className="mx-auto max-w-6xl space-y-6">
+
+        {/* Page heading */}
+        <div>
+          <h1 className="text-2xl font-bold">My Profile</h1>
+          <p className={`mt-1 text-sm ${colors.muted}`}>
+            Manage your account and track your SQL learning journey.
+          </p>
+        </div>
+
+        {/* Profile information */}
+        <section className={`rounded-2xl border p-5 sm:p-7 ${colors.card}`}>
+          <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
+            <div className="flex items-center gap-4">
+              <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#DCE9E8] text-3xl font-bold text-[#19324D]">
+                {profile.name.trim().charAt(0).toUpperCase() || 'U'}
+              </div>
+
+              <div>
+                <h2 className="text-xl font-bold">{profile.name}</h2>
+                <p className={`mt-1 text-sm ${colors.muted}`}>
+                  @{profile.username}
+                </p>
+                <span className="mt-2 inline-block rounded-full bg-[#E1F2EA] px-3 py-1 text-xs font-semibold text-[#26734D]">
+                  {profile.level}
+                </span>
+              </div>
+            </div>
+
+            {!editing ? (
+              <button
+                onClick={() => setEditing(true)}
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#19324D] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#284966]"
+              >
+                <Pencil size={16} />
+                Edit Profile
+              </button>
+            ) : (
+              <div className="flex gap-2">
+                <button
+                  onClick={cancelEditing}
+                  className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm ${colors.input}`}
+                >
+                  <X size={16} /> Cancel
+                </button>
+                <button
+                  onClick={saveProfile}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#2F7D78] px-4 py-2.5 text-sm font-medium text-white"
+                >
+                  <Save size={16} /> Save
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-6 grid gap-4 border-t border-current/10 pt-5 sm:grid-cols-2">
+            <div>
+              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
+                Full name
+              </label>
+              {editing ? (
+                <input
+                  value={formData.name}
+                  onChange={(e) => updateField('name', e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
+                />
+              ) : (
+                <p className="text-sm">{profile.name}</p>
+              )}
+            </div>
+
+            <div>
+              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
+                Email address
+              </label>
+              {editing ? (
+                <input
+                  type="email"
+                  value={formData.email}
+                  onChange={(e) => updateField('email', e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
+                />
+              ) : (
+                <p className="flex items-center gap-2 text-sm">
+                  <Mail size={15} className={colors.muted} />
+                  {profile.email}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
+                Username
+              </label>
+              {editing ? (
+                <input
+                  value={formData.username}
+                  onChange={(e) => updateField('username', e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
+                />
+              ) : (
+                <p className="text-sm">@{profile.username}</p>
+              )}
+            </div>
+
+            <div>
+              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
+                Learning level
+              </label>
+              {editing ? (
+                <select
+                  value={formData.level}
+                  onChange={(e) => updateField('level', e.target.value)}
+                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
+                >
+                  <option>Beginner</option>
+                  <option>Intermediate</option>
+                  <option>Advanced</option>
+                </select>
+              ) : (
+                <p className="text-sm">{profile.level}</p>
+              )}
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
+                Bio
+              </label>
+              {editing ? (
+                <textarea
+                  rows={2}
+                  value={formData.bio}
+                  onChange={(e) => updateField('bio', e.target.value)}
+                  className={`w-full resize-none rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
+                />
+              ) : (
+                <p className={`text-sm ${colors.muted}`}>{profile.bio}</p>
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* Learning statistics */}
+        <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <StatCard
+            icon={<Flame size={19} />}
+            label="Current streak"
+            value="5 days"
+            note="Consecutive active days"
+            colors={colors}
+            accent="#D6A65D"
+          />
+          <StatCard
+            icon={<Target size={19} />}
+            label="Active days"
+            value={activeDays}
+            note={`In ${selectedYear}`}
+            colors={colors}
+            accent="#2F7D78"
+          />
+          <StatCard
+            icon={<Code2 size={19} />}
+            label="SQL activities"
+            value={totalActivities}
+            note="Illustrative demo count"
+            colors={colors}
+            accent="#477DA8"
+          />
+          <StatCard
+            icon={<Trophy size={19} />}
+            label="Longest streak"
+            value={`${longest} days`}
+            note="Based on displayed demo data"
+            colors={colors}
+            accent="#B58A48"
+          />
+        </section>
+
+        {/* Contribution calendar */}
+        <section className={`rounded-2xl border p-5 sm:p-6 ${colors.card}`}>
+          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold">Learning consistency</h2>
+              <p className={`mt-1 text-sm ${colors.muted}`}>
+                Your daily learning activity throughout the year.
+              </p>
+            </div>
+
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              className={`w-full rounded-lg border px-3 py-2 text-sm sm:w-32 ${colors.input}`}
+            >
+              <option value={2025}>2025</option>
+              <option value={2026}>2026</option>
+              <option value={2027}>2027</option>
+            </select>
+          </div>
+
+          <div className="overflow-x-auto pb-3">
+            <div className="min-w-[760px]">
+              <div className="mb-2 grid grid-cols-[32px_repeat(12,1fr)] gap-1">
+                <div />
+                {monthLabels.map((month) => (
+                  <span
+                    key={month}
+                    className={`text-center text-xs ${colors.muted}`}
+                  >
+                    {month}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flex gap-2">
+                <div className={`flex w-6 shrink-0 flex-col justify-around text-[10px] ${colors.muted}`}>
+                  <span>Mon</span>
+                  <span>Wed</span>
+                  <span>Fri</span>
+                </div>
+
+                <div className="flex gap-[3px]">
+                  {Array.from(
+                    { length: Math.ceil(activityDays.length / 7) },
+                    (_, weekIndex) => (
+                      <div key={weekIndex} className="flex flex-col gap-[3px]">
+                        {Array.from({ length: 7 }, (_, dayIndex) => {
+                          const day = activityDays[weekIndex * 7 + dayIndex];
+
+                          if (!day) return null;
+
+                          const dateLabel = day.date.toLocaleDateString(
+                            'en-US',
+                            {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                            }
+                          );
+
+                          return (
+                            <div
+                              key={day.date.toISOString()}
+                              title={`${day.count} learning activities on ${dateLabel}`}
+                              className="h-[11px] w-[11px] rounded-[2px] transition-transform hover:scale-125"
+                              style={{
+                                backgroundColor: getLevelColor(day.count),
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    )
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className={`mt-3 flex flex-wrap items-center justify-between gap-3 text-xs ${colors.muted}`}>
+            <span>{totalActivities} learning activities in {selectedYear} (demo)</span>
+            <div className="flex items-center gap-1.5">
+              <span>Less</span>
+              {[0, 1, 2, 3, 4].map((count) => (
+                <span
+                  key={count}
+                  className="h-3 w-3 rounded-[2px]"
+                  style={{ backgroundColor: getLevelColor(count) }}
+                />
+              ))}
+              <span>More</span>
+            </div>
+          </div>
+        </section>
+
+        {/* Activity overview */}
+        <section className={`rounded-2xl border p-5 sm:p-6 ${colors.card}`}>
+          <h2 className="text-lg font-semibold">Activity overview</h2>
+          <p className={`mt-1 text-sm ${colors.muted}`}>
+            A snapshot of your learning habits.
+          </p>
+
+          <div className="mt-5 grid gap-5 sm:grid-cols-3">
+            <ActivityItem
+              icon={<CalendarDays size={19} />}
+              title="Learning days"
+              value={activeDays}
+              colors={colors}
+            />
+            <ActivityItem
+              icon={<BookOpen size={19} />}
+              title="Learning activities"
+              value={totalActivities}
+              colors={colors}
+            />
+            <ActivityItem
+              icon={<Clock3 size={19} />}
+              title="Daily consistency"
+              value={activeDays ? 'In progress' : 'Not started'}
+              colors={colors}
+            />
+          </div>
+        </section>
+
+        <p className={`text-center text-xs ${colors.muted}`}>
+          Profile and contribution information currently uses sample data.
+          Your real learning history will appear after backend integration.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value, note, colors, accent }) {
+  return (
+    <div className={`rounded-2xl border p-5 ${colors.card}`}>
+      <div
+        className="mb-4 flex h-10 w-10 items-center justify-center rounded-xl"
+        style={{ backgroundColor: `${accent}20`, color: accent }}
+      >
+        {icon}
+      </div>
+      <p className={`text-sm ${colors.muted}`}>{label}</p>
+      <p className="mt-1 text-2xl font-bold">{value}</p>
+      <p className={`mt-1 text-xs ${colors.muted}`}>{note}</p>
+    </div>
+  );
+}
+
+function ActivityItem({ icon, title, value, colors }) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#2F7D78]/10 text-[#2F7D78]">
+        {icon}
+      </div>
+      <div>
+        <p className={`text-xs ${colors.muted}`}>{title}</p>
+        <p className="mt-1 font-semibold">{value}</p>
+      </div>
+    </div>
+  );
+}
+
+export default Profile;
