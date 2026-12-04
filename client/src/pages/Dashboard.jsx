@@ -2,7 +2,8 @@
 import { useMemo, useState } from 'react'
 import SQLCourses from './course'
 import Profile from './Profile'
-import MyProgress from './MyProgress';
+import MyProgress from './MyProgress'
+import Achievements from './Achievements';
 import {
   LayoutDashboard,
   BookOpen,
@@ -446,6 +447,8 @@ function Dashboard() {
   <Profile isDark={isDark} />
 ) : activePage === 'My Progress' ? (
   <MyProgress isDark={isDark} />
+  ) : activePage === 'Achievements' ? (
+  <Achievements isDark={isDark} />
 ) : (
   <SectionPlaceholder
     page={activePage}
