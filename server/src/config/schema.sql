@@ -1,0 +1,133 @@
+
+-- =========================================
+-- QUERYCRAFT DATABASE SCHEMA
+-- =========================================
+
+-- 1. USERS
+CREATE TABLE users (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    full_name VARCHAR(100) NOT NULL,
+    email VARCHAR(255) UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL,
+    profile_image TEXT,
+    bio TEXT,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 2. COURSES
+CREATE TABLE courses (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title VARCHAR(200) NOT NULL,
+    description TEXT,
+    difficulty VARCHAR(20) NOT NULL
+        CHECK (difficulty IN ('Beginner', 'Intermediate', 'Advanced')),
+    estimated_hours NUMERIC(5,2) DEFAULT 0,
+    is_published BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 3. LESSONS
+CREATE TABLE lessons (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    title VARCHAR(200) NOT NULL,
+    content TEXT,
+    lesson_order INTEGER NOT NULL,
+    estimated_minutes INTEGER DEFAULT 10,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(course_id, lesson_order)
+);
+
+-- 4. COURSE ENROLLMENTS
+CREATE TABLE course_enrollments (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    course_id BIGINT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+    enrolled_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    completed_at TIMESTAMPTZ,
+    UNIQUE(user_id, course_id)
+);
+
+-- 5. QUESTIONS
+CREATE TABLE questions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title VARCHAR(200) NOT NULL,
+    description TEXT NOT NULL,
+    difficulty VARCHAR(20) NOT NULL
+        CHECK (difficulty IN ('Easy', 'Medium', 'Hard')),
+    topic VARCHAR(100),
+    points INTEGER DEFAULT 10 CHECK (points >= 0),
+    is_published BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 6. SUBMISSIONS
+CREATE TABLE submissions (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    question_id BIGINT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    submitted_query TEXT NOT NULL,
+    is_correct BOOLEAN DEFAULT FALSE,
+    score INTEGER DEFAULT 0 CHECK (score >= 0),
+    execution_time_ms INTEGER,
+    submitted_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 7. LEARNING ACTIVITY
+CREATE TABLE learning_activity (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    activity_type VARCHAR(30) NOT NULL
+        CHECK (activity_type IN (
+            'lesson_completed',
+            'question_solved',
+            'challenge_completed',
+            'quiz_completed'
+        )),
+    reference_id BIGINT,
+    activity_date DATE DEFAULT CURRENT_DATE,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 8. ACHIEVEMENTS
+CREATE TABLE achievements (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    title VARCHAR(100) NOT NULL UNIQUE,
+    description TEXT,
+    icon VARCHAR(100),
+    xp_reward INTEGER DEFAULT 0 CHECK (xp_reward >= 0),
+    requirement_type VARCHAR(50) NOT NULL,
+    requirement_value INTEGER NOT NULL CHECK (requirement_value > 0)
+);
+
+-- 9. USER ACHIEVEMENTS
+CREATE TABLE user_achievements (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    achievement_id BIGINT NOT NULL REFERENCES achievements(id) ON DELETE CASCADE,
+    unlocked_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(user_id, achievement_id)
+);
+
+-- =========================================
+-- INDEXES FOR COMMON QUERIES
+-- =========================================
+
+CREATE INDEX idx_lessons_course_id
+ON lessons(course_id);
+
+CREATE INDEX idx_enrollments_user_id
+ON course_enrollments(user_id);
+
+CREATE INDEX idx_submissions_user_id
+ON submissions(user_id);
+
+CREATE INDEX idx_submissions_question_id
+ON submissions(question_id);
+
+CREATE INDEX idx_activity_user_date
+ON learning_activity(user_id, activity_date);
+
+CREATE INDEX idx_user_achievements_user
+ON user_achievements(user_id);

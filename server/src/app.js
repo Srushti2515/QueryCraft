@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import pool from './config/db.js';
 
 const app = express();
 
@@ -38,6 +39,28 @@ app.get('/api/health', (req, res) => {
     message: 'QueryCraft backend is running successfully!',
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/health/db', async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT NOW() AS current_time, current_database() AS database_name'
+    );
+
+    res.status(200).json({
+      success: true,
+      message: 'PostgreSQL connected successfully!',
+      database: result.rows[0].database_name,
+      time: result.rows[0].current_time,
+    });
+  } catch (error) {
+    console.error('Database connection failed:', error.message);
+
+    res.status(500).json({
+      success: false,
+      message: 'Database connection failed',
+    });
+  }
 });
 
 export default app;
