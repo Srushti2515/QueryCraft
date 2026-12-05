@@ -3,7 +3,8 @@ import { useMemo, useState } from 'react'
 import SQLCourses from './course'
 import Profile from './Profile'
 import MyProgress from './MyProgress'
-import Achievements from './Achievements';
+import Achievements from './Achievements'
+import WeeklyMonthlyProgress from './WeeklyMonthlyProgress';
 import {
   LayoutDashboard,
   BookOpen,
@@ -33,7 +34,7 @@ import {
   Bot,
   GraduationCap,
   SlidersHorizontal,
-  CircleHelp,
+  CircleHelp ,
   LogOut,
   Plus,
 } from 'lucide-react'
@@ -449,6 +450,8 @@ function Dashboard() {
   <MyProgress isDark={isDark} />
   ) : activePage === 'Achievements' ? (
   <Achievements isDark={isDark} />
+  ) : activePage === 'Weekly / Monthly Progress' ? (
+  <WeeklyMonthlyProgress isDark={isDark} />
 ) : (
   <SectionPlaceholder
     page={activePage}
