@@ -9,6 +9,7 @@ import {
   EyeOff,
   ArrowRight,
   Code2,
+  Sparkles,
 } from 'lucide-react'
 
 function Login() {
@@ -21,70 +22,114 @@ function Login() {
     alert('Login UI is working! Backend integration is coming next.')
   }
 
+  const fieldStyle =
+    'flex items-center gap-3 rounded-xl border border-slate-200 bg-white px-4 transition focus-within:border-teal-600 focus-within:ring-2 focus-within:ring-teal-600/10 dark:border-slate-700 dark:bg-[#101e29] dark:focus-within:border-teal-400 dark:focus-within:ring-teal-400/10'
+
+  const inputStyle =
+    'w-full bg-transparent py-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500'
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#09090f] px-4 py-10 text-white">
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f3f6f7] px-4 py-10 text-[#18354c] dark:bg-[#0d1923] dark:text-slate-100">
 
-      <div className="grid w-full max-w-5xl overflow-hidden rounded-3xl border border-white/10 bg-[#11111c] shadow-2xl md:grid-cols-2">
+      {/* Background decoration */}
+      <div className="pointer-events-none absolute -left-40 top-0 h-96 w-96 rounded-full bg-teal-500/10 blur-[130px]" />
+      <div className="pointer-events-none absolute -bottom-40 -right-20 h-96 w-96 rounded-full bg-sky-600/10 blur-[130px]" />
 
-        {/* Branding */}
-        <div className="hidden flex-col justify-between bg-gradient-to-br from-violet-950 via-[#20113d] to-[#11111c] p-10 md:flex">
+      <div className="relative grid w-full max-w-5xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl shadow-slate-900/5 dark:border-slate-700 dark:bg-[#172a36] dark:shadow-black/30 md:grid-cols-2">
+
+        {/* Branding section */}
+        <div className="relative hidden flex-col justify-between overflow-hidden bg-[#eaf3f3] p-10 dark:bg-[#142432] md:flex">
+
           <div>
             <div className="flex items-center gap-3">
-              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-violet-600">
-                <Database size={23} />
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#246078] text-white shadow-lg shadow-sky-900/15">
+                <Database size={25} />
               </div>
+
               <div>
-                <h1 className="text-xl font-bold">QueryCraft</h1>
-                <p className="text-xs text-violet-300">AI SQL Learning Platform</p>
+                <h1 className="text-xl font-bold tracking-tight text-[#18354c] dark:text-white">
+                  QueryCraft
+                </h1>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  SQL Learning Platform
+                </p>
               </div>
             </div>
 
             <div className="mt-24">
-              <Code2 size={45} className="mb-6 text-violet-300" />
-              <h2 className="text-4xl font-bold leading-tight">
+              <div className="mb-5 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#d8eeea] text-[#247b75] dark:border dark:border-teal-400/20 dark:bg-teal-400/10 dark:text-teal-300">
+                <Code2 size={30} />
+              </div>
+
+              <h2 className="text-4xl font-bold leading-tight tracking-tight text-[#18354c] dark:text-white">
                 Welcome Back.
                 <br />
                 Keep Building.
               </h2>
-              <p className="mt-5 max-w-sm text-sm leading-7 text-gray-400">
-                Continue learning SQL, solve challenges and track your progress with QueryCraft AI.
+
+              <p className="mt-5 max-w-sm text-sm leading-7 text-slate-600 dark:text-slate-400">
+                Continue learning SQL, solve challenges and track your progress with QueryCraft.
               </p>
             </div>
           </div>
 
-          <p className="text-sm text-gray-400">
-            Learn · Practice · Improve
-          </p>
+          <div className="rounded-2xl border border-[#dce9e8] bg-white/80 p-5 dark:border-slate-700 dark:bg-white/[0.04]">
+            <Sparkles className="mb-3 text-[#229b94] dark:text-teal-300" size={22} />
+            <p className="text-sm font-semibold text-[#18354c] dark:text-slate-200">
+              Every query takes you one step closer to mastering SQL.
+            </p>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+              Learn · Practice · Improve
+            </p>
+          </div>
+
+          <div className="pointer-events-none absolute -bottom-20 -right-20 h-64 w-64 rounded-full border border-teal-600/10 dark:border-teal-300/10" />
         </div>
 
         {/* Login form */}
         <div className="flex flex-col justify-center p-6 sm:p-10 md:p-12">
 
+          {/* Mobile branding */}
           <div className="mb-9 flex items-center gap-3 md:hidden">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-600">
-              <Database size={21} />
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[#246078] text-white">
+              <Database size={23} />
             </div>
-            <h1 className="font-bold">QueryCraft</h1>
+
+            <div>
+              <h1 className="font-bold text-[#18354c] dark:text-white">
+                QueryCraft
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                SQL Learning Platform
+              </p>
+            </div>
           </div>
 
           <div className="mb-8">
-            <p className="mb-2 text-sm font-medium text-violet-400">
+            <p className="mb-2 text-xs font-semibold tracking-[0.15em] text-[#218f89] dark:text-teal-400">
               WELCOME BACK
             </p>
-            <h2 className="text-3xl font-bold">Login to your account</h2>
-            <p className="mt-2 text-sm text-gray-400">
+
+            <h2 className="text-3xl font-bold tracking-tight text-[#18354c] dark:text-white">
+              Login to your account
+            </h2>
+
+            <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
               Enter your details to continue learning.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
+          <form onSubmit={handleSubmit} className="space-y-6">
 
+            {/* Email */}
             <div>
-              <label className="mb-2 block text-sm text-gray-300">
+              <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
                 Email Address
               </label>
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#09090f] px-4 focus-within:border-violet-500">
-                <Mail size={18} className="text-gray-500" />
+
+              <div className={fieldStyle}>
+                <Mail size={18} className="shrink-0 text-slate-400 dark:text-slate-500" />
+
                 <input
                   type="email"
                   value={email}
@@ -92,17 +137,20 @@ function Login() {
                   placeholder="you@example.com"
                   required
                   autoComplete="email"
-                  className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-gray-600"
+                  className={inputStyle}
                 />
               </div>
             </div>
 
+            {/* Password */}
             <div>
-              <label className="mb-2 block text-sm text-gray-300">
+              <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
                 Password
               </label>
-              <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#09090f] px-4 focus-within:border-violet-500">
-                <Lock size={18} className="text-gray-500" />
+
+              <div className={fieldStyle}>
+                <Lock size={18} className="shrink-0 text-slate-400 dark:text-slate-500" />
+
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -110,12 +158,13 @@ function Login() {
                   placeholder="Enter your password"
                   required
                   autoComplete="current-password"
-                  className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-gray-600"
+                  className={inputStyle}
                 />
+
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="text-gray-500 hover:text-white"
+                  className="text-slate-400 transition hover:text-[#246078] dark:text-slate-500 dark:hover:text-teal-300"
                   aria-label="Toggle password visibility"
                 >
                   {showPassword ? <EyeOff size={18} /> : <Eye size={18} />}
@@ -123,40 +172,47 @@ function Login() {
               </div>
             </div>
 
+            {/* Remember and forgot password */}
             <div className="flex items-center justify-between text-xs">
-              <label className="flex items-center gap-2 text-gray-400">
-                <input type="checkbox" className="accent-violet-500" />
+              <label className="flex cursor-pointer items-center gap-2 text-slate-500 dark:text-slate-400">
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 rounded border-slate-300 accent-[#218f89]"
+                />
                 Remember me
               </label>
+
               <button
                 type="button"
                 onClick={() => alert('Password recovery will be added later.')}
-                className="text-violet-400 hover:text-violet-300"
+                className="font-medium text-[#218f89] transition hover:text-[#176f6b] dark:text-teal-400 dark:hover:text-teal-300"
               >
                 Forgot password?
               </button>
             </div>
 
+            {/* Login button */}
             <button
               type="submit"
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-violet-600 py-3.5 text-sm font-semibold transition hover:bg-violet-500"
+              className="group flex w-full items-center justify-center gap-2 rounded-xl bg-[#246078] py-3.5 text-sm font-semibold text-white shadow-md shadow-sky-900/10 transition hover:bg-[#1d5269] active:scale-[0.99] dark:bg-[#287f82] dark:hover:bg-[#329b98]"
             >
-              Login <ArrowRight size={17} />
+              Login
+              <ArrowRight size={17} className="transition-transform group-hover:translate-x-1" />
             </button>
           </form>
 
-          <p className="mt-7 text-center text-sm text-gray-400">
+          <p className="mt-8 text-center text-sm text-slate-500 dark:text-slate-400">
             Don't have an account?{' '}
             <Link
               to="/"
-              className="font-semibold text-violet-400 hover:text-violet-300"
+              className="font-semibold text-[#218f89] transition hover:text-[#176f6b] dark:text-teal-400 dark:hover:text-teal-300"
             >
               Sign Up
             </Link>
           </p>
 
-          <p className="mt-8 text-center text-xs text-gray-600">
-            © 2026 QueryCraft AI. All rights reserved.
+          <p className="mt-8 text-center text-xs text-slate-400 dark:text-slate-500">
+            © 2026 QueryCraft. All rights reserved.
           </p>
         </div>
       </div>
