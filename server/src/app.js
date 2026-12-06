@@ -3,28 +3,32 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+
 import pool from './config/db.js';
+import authRoutes from './routes/authRoutes.js';
 
 const app = express();
 
-// Security middleware
+// 1. Security middleware
 app.use(helmet());
 
-// Frontend-backend communication
+// 2. CORS configuration
 app.use(
   cors({
     origin: process.env.CLIENT_URL || 'http://localhost:5174',
   })
 );
 
-// Request parsing
+// 3. Parse incoming JSON requests
 app.use(express.json());
+
+// 4. Parse URL-encoded requests
 app.use(express.urlencoded({ extended: true }));
 
-// Request logging
+// 5. HTTP request logging
 app.use(morgan('dev'));
 
-// Welcome route
+// 6. Welcome route
 app.get('/', (req, res) => {
   res.json({
     success: true,
@@ -32,7 +36,7 @@ app.get('/', (req, res) => {
   });
 });
 
-// Health check API
+// 7. Backend health check
 app.get('/api/health', (req, res) => {
   res.status(200).json({
     success: true,
@@ -41,6 +45,7 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// 8. Database health check
 app.get('/api/health/db', async (req, res) => {
   try {
     const result = await pool.query(
@@ -62,5 +67,8 @@ app.get('/api/health/db', async (req, res) => {
     });
   }
 });
+
+// 9. Authentication routes
+app.use('/api/auth', authRoutes);
 
 export default app;
