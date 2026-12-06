@@ -16,6 +16,8 @@ import {
 function Signup() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+console.log('API URL:', import.meta.env.VITE_API_URL)
+
 
   const [formData, setFormData] = useState({
     fullName: '',
