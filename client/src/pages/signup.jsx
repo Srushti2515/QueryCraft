@@ -1,6 +1,5 @@
-
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Database,
   Mail,
@@ -16,8 +15,10 @@ import {
 function Signup() {
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
-console.log('API URL:', import.meta.env.VITE_API_URL)
 
+const navigate = useNavigate()
+const [loading, setLoading] = useState(false)
+const [error, setError] = useState('')
 
   const [formData, setFormData] = useState({
     fullName: '',
@@ -33,16 +34,47 @@ console.log('API URL:', import.meta.env.VITE_API_URL)
     })
   }
 
-  const handleSubmit = (e) => {
-    e.preventDefault()
+  const handleSubmit = async (e) => {
+  e.preventDefault()
+  setError('')
 
-    if (formData.password !== formData.confirmPassword) {
-      alert('Passwords do not match!')
-      return
+  if (formData.password !== formData.confirmPassword) {
+    setError('Passwords do not match!')
+    return
+  }
+
+  try {
+    setLoading(true)
+
+    const response = await fetch(
+      `${import.meta.env.VITE_API_URL}/auth/register`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          fullName: formData.fullName,
+          email: formData.email,
+          password: formData.password,
+        }),
+      }
+    )
+
+    const data = await response.json()
+
+    if (!response.ok) {
+      throw new Error(data.message || 'Registration failed.')
     }
 
-    alert('Signup UI is working! Backend integration is coming next.')
+    alert('Account created successfully! Please log in.')
+    navigate('/login')
+  } catch (error) {
+    setError(error.message || 'Unable to connect to the server.')
+  } finally {
+    setLoading(false)
   }
+}
 
   const inputStyle =
     'w-full bg-transparent py-3.5 text-sm text-slate-800 outline-none placeholder:text-slate-400 dark:text-slate-100 dark:placeholder:text-slate-500'
@@ -232,12 +264,23 @@ console.log('API URL:', import.meta.env.VITE_API_URL)
                 </button>
               </div>
             </div>
-
+{error && (
+  <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+    {error}
+  </div>
+)}
             <button
               type="submit"
               className="group flex w-full items-center justify-center gap-2 rounded-xl bg-[#246078] py-3.5 text-sm font-semibold text-white shadow-md shadow-sky-900/10 transition hover:bg-[#1d5269] active:scale-[0.99] dark:bg-[#287f82] dark:hover:bg-[#329b98]"
             >
-              Create Account
+              Create Account<button
+  type="submit"
+  disabled={loading}
+  className="group flex w-full items-center justify-center gap-2 rounded-xl bg-[#246078] py-3.5 text-sm font-semibold text-white shadow-md transition hover:bg-[#1d5269] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#287f82] dark:hover:bg-[#329b98]"
+>
+  {loading ? 'Creating Account...' : 'Create Account'}
+  {!loading && <ArrowRight size={17} />}
+</button>
               <ArrowRight size={17} className="transition-transform group-hover:translate-x-1" />
             </button>
           </form>

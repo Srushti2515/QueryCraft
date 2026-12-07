@@ -1,7 +1,6 @@
-
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom'
-import Signup from './pages/Signup'
-import Login from './pages/Login'
+import Signup from './pages/signup'
+import Login from './pages/login'
 import Dashboard from './pages/Dashboard'
 
 function App() {
@@ -9,6 +8,7 @@ function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/" element={<Signup />} />
+        <Route path="/signup" element={<Signup />} />
         <Route path="/login" element={<Login />} />
         <Route path="/dashboard" element={<Dashboard />} />
         <Route path="*" element={<Navigate to="/" replace />} />
