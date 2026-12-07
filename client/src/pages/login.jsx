@@ -1,6 +1,6 @@
 
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Database,
   Mail,
@@ -13,13 +13,62 @@ import {
 } from 'lucide-react'
 
 function Login() {
+  const navigate = useNavigate()
+
   const [showPassword, setShowPassword] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState('')
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault()
-    alert('Login UI is working! Backend integration is coming next.')
+    setError('')
+
+    try {
+      setLoading(true)
+
+      const response = await fetch(
+        `${import.meta.env.VITE_API_URL}/auth/login`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            email,
+            password,
+          }),
+        }
+      )
+
+      const data = await response.json()
+
+      if (!response.ok) {
+        throw new Error(data.message || 'Login failed.')
+      }
+
+      if (!data.token) {
+        throw new Error('Authentication token was not received.')
+      }
+
+      // Save JWT token and user information
+      localStorage.setItem('querycraft_token', data.token)
+
+      if (data.user) {
+        localStorage.setItem(
+          'querycraft_user',
+          JSON.stringify(data.user)
+        )
+      }
+
+      navigate('/dashboard')
+
+    } catch (error) {
+      setError(error.message || 'Unable to connect to the server.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   const fieldStyle =
@@ -31,7 +80,6 @@ function Login() {
   return (
     <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-[#f3f6f7] px-4 py-10 text-[#18354c] dark:bg-[#0d1923] dark:text-slate-100">
 
-      {/* Background decoration */}
       <div className="pointer-events-none absolute -left-40 top-0 h-96 w-96 rounded-full bg-teal-500/10 blur-[130px]" />
       <div className="pointer-events-none absolute -bottom-40 -right-20 h-96 w-96 rounded-full bg-sky-600/10 blur-[130px]" />
 
@@ -42,7 +90,7 @@ function Login() {
 
           <div>
             <div className="flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#246078] text-white shadow-lg shadow-sky-900/15">
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#246078] text-white shadow-lg">
                 <Database size={25} />
               </div>
 
@@ -172,7 +220,14 @@ function Login() {
               </div>
             </div>
 
-            {/* Remember and forgot password */}
+            {/* Error message */}
+            {error && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+                {error}
+              </div>
+            )}
+
+            {/* Remember me */}
             <div className="flex items-center justify-between text-xs">
               <label className="flex cursor-pointer items-center gap-2 text-slate-500 dark:text-slate-400">
                 <input
@@ -194,10 +249,13 @@ function Login() {
             {/* Login button */}
             <button
               type="submit"
-              className="group flex w-full items-center justify-center gap-2 rounded-xl bg-[#246078] py-3.5 text-sm font-semibold text-white shadow-md shadow-sky-900/10 transition hover:bg-[#1d5269] active:scale-[0.99] dark:bg-[#287f82] dark:hover:bg-[#329b98]"
+              disabled={loading}
+              className="group flex w-full items-center justify-center gap-2 rounded-xl bg-[#246078] py-3.5 text-sm font-semibold text-white shadow-md transition hover:bg-[#1d5269] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#287f82] dark:hover:bg-[#329b98]"
             >
-              Login
-              <ArrowRight size={17} className="transition-transform group-hover:translate-x-1" />
+              {loading ? 'Logging in...' : 'Login'}
+              {!loading && (
+                <ArrowRight size={17} className="transition-transform group-hover:translate-x-1" />
+              )}
             </button>
           </form>
 
