@@ -5,6 +5,7 @@ import Profile from './Profile'
 import MyProgress from './MyProgress'
 import Achievements from './Achievements'
 import WeeklyMonthlyProgress from './WeeklyMonthlyProgress';
+import { useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   BookOpen,
@@ -138,11 +139,28 @@ const courses = [
 ]
 
 function Dashboard() {
+
+  const navigate = useNavigate()
+
+  const [user] = useState(() => {
+  try {
+    return JSON.parse(localStorage.getItem('querycraft_user')) || {}
+  } catch {
+    return {}
+  }
+})
+
   const [activePage, setActivePage] = useState('Dashboard')
   const [isDark, setIsDark] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [showNotifications, setShowNotifications] = useState(false)
+
+  const handleLogout = () => {
+    localStorage.removeItem('querycraft_token')
+    localStorage.removeItem('querycraft_user')
+    navigate('/login', { replace: true })
+  }
 
   const theme = isDark
     ? {
@@ -309,10 +327,10 @@ function Dashboard() {
 
               <div className="min-w-0 flex-1">
                 <p className={`truncate text-sm font-semibold ${theme.text}`}>
-                  Student Account
+                  {user.fullName || 'Student Account'}
                 </p>
                 <p className={`text-[11px] ${theme.subtle}`}>
-                  Learning account
+                  {user.email || 'Learning account'}
                 </p>
               </div>
 
@@ -324,6 +342,16 @@ function Dashboard() {
                 <Settings size={17} />
               </button>
             </div>
+
+            <button
+              onClick={handleLogout}
+              className={`mt-3 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium text-red-500 transition-colors ${
+                isDark ? 'hover:bg-red-900/20' : 'hover:bg-red-50'
+              }`}
+            >
+              <LogOut size={17} />
+              <span>Log out</span>
+            </button>
           </div>
         </aside>
 
@@ -414,7 +442,7 @@ function Dashboard() {
                   className="flex h-9 w-9 items-center justify-center rounded-full bg-[#245B73] text-sm font-semibold text-white"
                   aria-label="Profile"
                 >
-                  S
+                  {user.fullName?.charAt(0).toUpperCase() || 'S'}
                 </button>
               </div>
             </div>
@@ -437,6 +465,7 @@ function Dashboard() {
 
 {activePage === 'Dashboard' ? (
   <DashboardHome
+    user={user}  
     theme={theme}
     isDark={isDark}
     navigateTo={navigateTo}
@@ -474,7 +503,8 @@ function Dashboard() {
 
 /* Dashboard home */
 
-function DashboardHome({ theme, isDark, navigateTo, filteredActivities }) {
+function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities }) {
+  console.log('DashboardHome user:', user)
   return (
     <>
       {/* Welcome banner */}
@@ -492,7 +522,7 @@ function DashboardHome({ theme, isDark, navigateTo, filteredActivities }) {
             </p>
 
             <h1 className="text-2xl font-bold leading-tight sm:text-3xl">
-              Welcome back, Learner.
+               Welcome back, {user.fullName.split(' ')[0]}.
             </h1>
 
             <p className="mt-3 max-w-lg text-sm leading-6 text-[#D1DFE7]">
