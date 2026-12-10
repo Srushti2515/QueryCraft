@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import sqlRoutes from './routes/sqlRoutes.js';
 import dashboardRoutes from './routes/dashboardRoutes.js'
 
 import pool from './config/db.js';
@@ -73,5 +74,6 @@ app.get('/api/health/db', async (req, res) => {
 // 9. Authentication routes
 app.use('/api/auth', authRoutes);
 app.use('/api/dashboard', dashboardRoutes)
+app.use('/api/sql', sqlRoutes);
 
 export default app;

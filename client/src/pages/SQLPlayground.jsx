@@ -103,62 +103,58 @@ const goToNextQuestion = () => {
   }
 
   // Frontend demonstration only. Real SQL execution will be connected later.
-  const runQuery = () => {
-    if (!query.trim()) {
-      setStatus('error')
-      setMessage('Please enter a SQL query first.')
-      setResults([])
-      return
-    }
-
-    const normalized = query.toLowerCase().replace(/\s+/g, ' ').trim()
-
-    if (!normalized.startsWith('select')) {
-      setStatus('error')
-      setMessage('For this demo, only SELECT queries are supported.')
-      setResults([])
-      return
-    }
-
-    setStatus('success')
-    setActiveTab('results')
-
-    if (normalized.includes('employees') && normalized.includes('departments')) {
-      setColumns(['name', 'department_name'])
-      setResults([
-        { name: 'Aarav Sharma', department_name: 'Computer Science' },
-        { name: 'Priya Patil', department_name: 'Information Technology' },
-        { name: 'Rahul Verma', department_name: 'Electronics' },
-      ])
-    } else if (normalized.includes('group by') && normalized.includes('department')) {
-      setColumns(['department', 'total_employees'])
-      setResults([
-        { department: 'Computer Science', total_employees: 12 },
-        { department: 'Information Technology', total_employees: 8 },
-        { department: 'Electronics', total_employees: 6 },
-      ])
-    } else if (normalized.includes('employees')) {
-      setColumns(['name', 'salary'])
-      setResults([
-        { name: 'Aarav Sharma', salary: 75000 },
-        { name: 'Priya Patil', salary: 68000 },
-        { name: 'Rahul Verma', salary: 55000 },
-      ])
-    } else if (normalized.includes('marks')) {
-      setColumns(['name', 'marks'])
-      setResults([
-        { name: 'Priya Patil', marks: 92 },
-        { name: 'Aarav Sharma', marks: 88 },
-        { name: 'Sneha Kulkarni', marks: 85 },
-      ])
-    } else {
-      setColumns(['id', 'name', 'email', 'department', 'marks'])
-      setResults(initialResults)
-    }
-
-    setMessage(`Demo preview: ${results.length || 0} rows available. This is simulated output, not a database result.`)
-    setMessage('Demo output generated successfully. This is simulated data, not a live database result.')
+  
+const runQuery = async () => {
+  if (!query.trim()) {
+    setStatus('error')
+    setMessage('Please enter a SQL query first.')
+    setResults([])
+    setColumns([])
+    return
   }
+
+  setStatus('idle')
+  setMessage('Executing query...')
+  setResults([])
+  setColumns([])
+  setActiveTab('results')
+
+  try {
+    const token = localStorage.getItem('querycraft_token')
+
+    if (!token) {
+      throw new Error('Please log in again. Authentication token not found.')
+    }
+
+    const response = await fetch('http://localhost:5000/api/sql/run', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ query }),
+    })
+
+    const data = await response.json()
+
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || 'Query execution failed.')
+    }
+
+    setColumns(data.data.columns || [])
+    setResults(data.data.rows || [])
+    setStatus('success')
+    setMessage(
+      `Query executed successfully. ${data.data.rowCount} rows returned.`
+    )
+  } catch (error) {
+    setStatus('error')
+    setMessage(error.message || 'Unable to execute query.')
+    setResults([])
+    setColumns([])
+  }
+}
+
 
   const resetQuery = () => {
     setQuery(sampleQueries['All Students'])
