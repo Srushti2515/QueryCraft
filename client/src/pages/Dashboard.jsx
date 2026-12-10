@@ -1,10 +1,12 @@
 
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import SQLCourses from './course'
 import Profile from './Profile'
 import MyProgress from './MyProgress'
 import Achievements from './Achievements'
 import WeeklyMonthlyProgress from './WeeklyMonthlyProgress';
+import PracticeQuestions, { questions } from './PracticeQuestions'
+import SQLPlayground from './SQLPlayground'
 import { useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -139,18 +141,61 @@ const courses = [
 ]
 
 function Dashboard() {
+  const [totalQuestionsSolved, setTotalQuestionsSolved] = useState(0)
+  const [statsLoading, setStatsLoading] = useState(true)
+
+  useEffect(() => {
+    const fetchDashboardStats = async () => {
+      try {
+        const token = localStorage.getItem('querycraft_token')
+
+        const response = await fetch(
+          `${import.meta.env.VITE_API_URL}/dashboard/stats`,
+          {
+            method: 'GET',
+            headers: {
+              Authorization: `Bearer ${token}`,
+            },
+          }
+        )
+
+        const data = await response.json()
+
+        if (!response.ok) {
+          throw new Error(data.message || 'Failed to fetch dashboard stats')
+        }
+
+        setTotalQuestionsSolved(data.stats.totalQuestionsSolved)
+      } catch (error) {
+        console.error('Dashboard stats error:', error.message)
+      } finally {
+        setStatsLoading(false)
+      }
+    }
+
+    fetchDashboardStats()
+  }, [])
 
   const navigate = useNavigate()
 
   const [user] = useState(() => {
-  try {
-    return JSON.parse(localStorage.getItem('querycraft_user')) || {}
-  } catch {
-    return {}
-  }
-})
+    try {
+      return JSON.parse(localStorage.getItem('querycraft_user')) || {}
+    } catch {
+      return {}
+    }
+  })
+  // Keep all your remaining Dashboard code here.
+
+  // Your existing return (...) should remain inside Dashboard().
 
   const [activePage, setActivePage] = useState('Dashboard')
+  const [selectedQuestion, setSelectedQuestion] = useState(null)
+
+  const openQuestion = (question) => {
+  setSelectedQuestion(question)
+  setActivePage('SQL Playground')
+}
   const [isDark, setIsDark] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -470,6 +515,8 @@ function Dashboard() {
     isDark={isDark}
     navigateTo={navigateTo}
     filteredActivities={filteredActivities}
+    totalQuestionsSolved={totalQuestionsSolved}
+    statsLoading={statsLoading}
   />
 ) : activePage === 'SQL Courses' ? (
   <SQLCourses theme={theme} navigateTo={navigateTo} />
@@ -481,6 +528,10 @@ function Dashboard() {
   <Achievements isDark={isDark} />
   ) : activePage === 'Weekly / Monthly Progress' ? (
   <WeeklyMonthlyProgress isDark={isDark} />
+  ) : activePage === 'Practice Questions' ? (
+  <PracticeQuestions isDark={isDark} navigateTo={navigateTo} onSelectQuestion={openQuestion} />
+  ) : activePage === 'SQL Playground' ? (
+<SQLPlayground isDark={isDark} question={selectedQuestion} questions={questions} onSelectQuestion={setSelectedQuestion} />
 ) : (
   <SectionPlaceholder
     page={activePage}
@@ -499,11 +550,11 @@ function Dashboard() {
       </div>
     </div>
   )
-}
+
 
 /* Dashboard home */
 
-function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities }) {
+function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities,totalQuestionsSolved,statsLoading}) {
   console.log('DashboardHome user:', user)
   return (
     <>
@@ -555,7 +606,7 @@ function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities }) 
       <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard
           title="Problems Solved"
-          value="24"
+          value={statsLoading ? '...' : totalQuestionsSolved}
           subtitle="Practice questions"
           icon={Code2}
           theme={theme}
@@ -1012,5 +1063,6 @@ function SectionPlaceholder({ page, theme, navigateTo }) {
     </section>
   )
 }
+}
 
-export default Dashboard
+export default Dashboard 

@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
+import dashboardRoutes from './routes/dashboardRoutes.js'
 
 import pool from './config/db.js';
 import authRoutes from './routes/authRoutes.js';
@@ -11,6 +12,7 @@ const app = express();
 
 // 1. Security middleware
 app.use(helmet());
+
 
 // 2. CORS configuration
 app.use(
@@ -70,5 +72,6 @@ app.get('/api/health/db', async (req, res) => {
 
 // 9. Authentication routes
 app.use('/api/auth', authRoutes);
+app.use('/api/dashboard', dashboardRoutes)
 
 export default app;
