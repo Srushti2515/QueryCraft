@@ -4,7 +4,6 @@ import SQLCourses from './course'
 import Profile from './Profile'
 import MyProgress from './MyProgress'
 import Achievements from './Achievements'
-import WeeklyMonthlyProgress from './WeeklyMonthlyProgress';
 import PracticeQuestions, { questions } from './PracticeQuestions'
 import SQLPlayground from './SQLPlayground'
 import { useNavigate } from 'react-router-dom'
@@ -13,7 +12,6 @@ import {
   BookOpen,
   Code2,
   Trophy,
-  BarChart3,
   Settings,
   Search,
   Bell,
@@ -29,17 +27,13 @@ import {
   Moon,
   Menu,
   X,
-  CheckCircle2,
   Flame,
   TrendingUp,
-  CalendarDays,
   ListChecks,
   Bot,
   GraduationCap,
   SlidersHorizontal,
-  CircleHelp ,
   LogOut,
-  Plus,
 } from 'lucide-react'
 
 const navigation = [
@@ -60,8 +54,6 @@ const navigation = [
     section: 'PRACTICE',
     items: [
       { name: 'SQL Playground', icon: Code2 },
-      { name: 'Challenges', icon: Target },
-      { name: 'Daily Challenge', icon: CalendarDays },
       { name: 'Practice Questions', icon: ListChecks },
     ],
   },
@@ -70,7 +62,6 @@ const navigation = [
     items: [
       { name: 'My Progress', icon: TrendingUp },
       { name: 'Achievements', icon: Trophy },
-      { name: 'Weekly / Monthly Progress', icon: BarChart3 },
     ],
   },
   {
@@ -512,7 +503,6 @@ function Dashboard() {
   <DashboardHome
     user={user}  
     theme={theme}
-    isDark={isDark}
     navigateTo={navigateTo}
     filteredActivities={filteredActivities}
     totalQuestionsSolved={totalQuestionsSolved}
@@ -526,8 +516,6 @@ function Dashboard() {
   <MyProgress isDark={isDark} />
   ) : activePage === 'Achievements' ? (
   <Achievements isDark={isDark} />
-  ) : activePage === 'Weekly / Monthly Progress' ? (
-  <WeeklyMonthlyProgress isDark={isDark} />
   ) : activePage === 'Practice Questions' ? (
   <PracticeQuestions isDark={isDark} navigateTo={navigateTo} onSelectQuestion={openQuestion} />
   ) : activePage === 'SQL Playground' ? (
@@ -554,7 +542,7 @@ function Dashboard() {
 
 /* Dashboard home */
 
-function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities,totalQuestionsSolved,statsLoading}) {
+function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuestionsSolved,statsLoading}) {
   console.log('DashboardHome user:', user)
   return (
     <>
@@ -641,11 +629,10 @@ function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities,tot
         />
       </section>
 
-      {/* Main content grid */}
-      <section className="mb-7 grid grid-cols-1 gap-5 xl:grid-cols-3">
+      {/* Learning progress */}
+      <section className="mb-7">
 
-        {/* Learning progress */}
-        <div className={`rounded-xl border ${theme.surface} p-5 sm:p-6 xl:col-span-2`}>
+        <div className={`rounded-xl border ${theme.surface} p-5 sm:p-6`}>
           <div className="mb-6 flex items-center justify-between">
             <div>
               <h3 className={`text-sm font-bold ${theme.text}`}>
@@ -687,43 +674,6 @@ function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities,tot
             <ProgressItem title="Subqueries" progress={20} theme={theme} />
           </div>
         </div>
-
-        {/* Daily challenge */}
-        <div className={`rounded-xl border ${theme.surface} p-5 sm:p-6`}>
-          <div className="mb-5 flex items-center justify-between">
-            <h3 className={`text-sm font-bold ${theme.text}`}>
-              Daily SQL Challenge
-            </h3>
-            <Target size={19} className="text-[#2F8D85]" />
-          </div>
-
-          <div className={`mb-4 rounded-lg ${theme.surfaceAlt} p-4`}>
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-[10px] font-bold tracking-wider text-[#2F8D85]">
-                BEGINNER
-              </span>
-              <span className={`text-[10px] ${theme.muted}`}>
-                10 min
-              </span>
-            </div>
-
-            <h4 className={`text-sm font-semibold leading-6 ${theme.text}`}>
-              Retrieve all students who scored more than 80 marks.
-            </h4>
-
-            <p className={`mt-3 text-xs leading-5 ${theme.muted}`}>
-              Use the SELECT statement and WHERE condition to solve this query.
-            </p>
-          </div>
-
-          <button
-            onClick={() => navigateTo('Daily Challenge')}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#286D68] py-3 text-xs font-semibold text-white transition hover:bg-[#205C57]"
-          >
-            Start Challenge
-            <ArrowUpRight size={15} />
-          </button>
-        </div>
       </section>
 
       {/* Weekly activity and courses */}
@@ -742,10 +692,10 @@ function DashboardHome({ user, theme, isDark, navigateTo, filteredActivities,tot
             </div>
 
             <button
-              onClick={() => navigateTo('Weekly / Monthly Progress')}
+              onClick={() => navigateTo('My Progress')}
               className={`rounded-lg border ${theme.border} px-3 py-2 text-[11px] ${theme.muted}`}
             >
-              This week
+              View progress
             </button>
           </div>
 
@@ -1010,12 +960,9 @@ function SectionPlaceholder({ page, theme, navigateTo }) {
     'SQL Courses': 'Explore structured SQL courses and recommended learning paths.',
     'SQL Tutorials': 'Learn SQL concepts through easy, step-by-step tutorials.',
     'SQL Playground': 'Write, execute and improve your SQL queries in an interactive editor.',
-    Challenges: 'Improve your SQL skills by solving topic-based challenges.',
-    'Daily Challenge': 'Solve a new SQL problem and build a consistent practice habit.',
     'Practice Questions': 'Explore SQL questions organised by topic and difficulty.',
     'My Progress': 'Track your learning journey, completed lessons and practice performance.',
     Achievements: 'View milestones and achievements earned during your learning journey.',
-    'Weekly / Monthly Progress': 'Review your learning activity over weekly and monthly periods.',
     'AI SQL Assistant': 'Get help with query explanations, SQL errors and learning hints.',
     Profile: 'Manage your student profile and account information.',
     Preferences: 'Customise your learning experience and dashboard preferences.',

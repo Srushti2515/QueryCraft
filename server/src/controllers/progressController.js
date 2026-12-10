@@ -1,0 +1,188 @@
+import pool from '../config/db.js'
+
+export const getDashboardProgress = async (req, res) => {
+  try {
+    const userId = req.userId
+    const [
+      summaryResult,
+      courseResult,
+      coursesResult,
+      activityResult,
+      activityDatesResult,
+      performanceResult,
+      achievementsResult,
+      milestonesResult,
+    ] = await Promise.all([
+      pool.query(
+        `SELECT COUNT(DISTINCT question_id) FILTER (WHERE is_correct = TRUE)::INTEGER AS total_questions_solved,
+                COUNT(*)::INTEGER AS total_submissions,
+                COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct_submissions,
+                CASE
+                  WHEN COUNT(*) = 0 THEN NULL
+                  ELSE ROUND(
+                    100.0 * COUNT(*) FILTER (WHERE is_correct = TRUE) / COUNT(*),
+                    1
+                  )::FLOAT
+                END AS accuracy,
+                COALESCE(SUM(score), 0)::INTEGER AS total_points
+         FROM submissions
+         WHERE user_id = $1`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT COUNT(*) FILTER (WHERE completed_at IS NOT NULL)::INTEGER AS completed,
+                COUNT(*)::INTEGER AS enrolled
+         FROM course_enrollments
+         WHERE user_id = $1`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT c.id, c.title, e.enrolled_at, e.completed_at
+         FROM course_enrollments e
+         JOIN courses c ON c.id = e.course_id
+         WHERE e.user_id = $1
+         ORDER BY e.enrolled_at DESC`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT TO_CHAR(submitted_at::DATE, 'YYYY-MM-DD') AS date,
+                COUNT(*)::INTEGER AS submissions,
+                COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct
+         FROM submissions
+         WHERE user_id = $1
+           AND submitted_at >= CURRENT_DATE - INTERVAL '30 days'
+         GROUP BY submitted_at::DATE
+         ORDER BY submitted_at::DATE`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT TO_CHAR(active_date, 'YYYY-MM-DD') AS date
+         FROM (
+           SELECT activity_date AS active_date
+           FROM learning_activity
+           WHERE user_id = $1
+           UNION
+           SELECT submitted_at::DATE AS active_date
+           FROM submissions
+           WHERE user_id = $1
+           UNION
+           SELECT completed_at::DATE AS active_date
+           FROM course_enrollments
+           WHERE user_id = $1 AND completed_at IS NOT NULL
+           UNION
+           SELECT unlocked_at::DATE AS active_date
+           FROM user_achievements
+           WHERE user_id = $1
+         ) activity_dates
+         ORDER BY active_date`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT 'topic' AS category,
+                COALESCE(NULLIF(q.topic, ''), 'Uncategorized') AS label,
+                COUNT(*)::INTEGER AS submissions,
+                COUNT(*) FILTER (WHERE s.is_correct = TRUE)::INTEGER AS correct,
+                ROUND(
+                  100.0 * COUNT(*) FILTER (WHERE s.is_correct = TRUE) / COUNT(*),
+                  1
+                )::FLOAT AS accuracy,
+                COALESCE(SUM(s.score), 0)::INTEGER AS points
+         FROM submissions s
+         JOIN questions q ON q.id = s.question_id
+         WHERE s.user_id = $1
+         GROUP BY q.topic
+         UNION ALL
+         SELECT 'difficulty' AS category,
+                COALESCE(q.difficulty, 'Uncategorized') AS label,
+                COUNT(*)::INTEGER AS submissions,
+                COUNT(*) FILTER (WHERE s.is_correct = TRUE)::INTEGER AS correct,
+                ROUND(
+                  100.0 * COUNT(*) FILTER (WHERE s.is_correct = TRUE) / COUNT(*),
+                  1
+                )::FLOAT AS accuracy,
+                COALESCE(SUM(s.score), 0)::INTEGER AS points
+         FROM submissions s
+         JOIN questions q ON q.id = s.question_id
+         WHERE s.user_id = $1
+         GROUP BY q.difficulty
+         ORDER BY category, label`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT a.id, a.title, a.description, a.icon,
+                a.xp_reward AS "xpReward",
+                a.requirement_type AS "requirementType",
+                a.requirement_value AS "requirementValue",
+                ua.unlocked_at AS "unlockedAt"
+         FROM achievements a
+         LEFT JOIN user_achievements ua
+           ON ua.achievement_id = a.id
+          AND ua.user_id = $1
+         ORDER BY a.id`,
+        [userId]
+      ),
+      pool.query(
+        `SELECT type, title, happened_at AS "happenedAt"
+         FROM (
+           SELECT 'course' AS type, c.title, e.completed_at AS happened_at
+           FROM course_enrollments e
+           JOIN courses c ON c.id = e.course_id
+           WHERE e.user_id = $1 AND e.completed_at IS NOT NULL
+           UNION ALL
+           SELECT 'achievement' AS type, a.title, ua.unlocked_at AS happened_at
+           FROM user_achievements ua
+           JOIN achievements a ON a.id = ua.achievement_id
+           WHERE ua.user_id = $1
+           UNION ALL
+           SELECT 'activity' AS type,
+                  CASE la.activity_type
+                    WHEN 'lesson_completed' THEN 'Lesson completed'
+                    WHEN 'question_solved' THEN 'Question solved'
+                    WHEN 'challenge_completed' THEN 'Challenge completed'
+                    WHEN 'quiz_completed' THEN 'Quiz completed'
+                  END AS title,
+                  la.created_at AS happened_at
+           FROM learning_activity la
+           WHERE la.user_id = $1
+         ) milestones
+         ORDER BY happened_at DESC
+         LIMIT 20`,
+        [userId]
+      ),
+    ])
+
+    return res.status(200).json({
+      success: true,
+      progress: {
+        summary: {
+          totalQuestionsSolved:
+            summaryResult.rows[0].total_questions_solved,
+          totalSubmissions: summaryResult.rows[0].total_submissions,
+          correctSubmissions: summaryResult.rows[0].correct_submissions,
+          accuracy: summaryResult.rows[0].accuracy,
+          totalPoints: summaryResult.rows[0].total_points,
+          coursesCompleted: courseResult.rows[0].completed,
+          coursesEnrolled: courseResult.rows[0].enrolled,
+        },
+        courses: coursesResult.rows,
+        activityByDate: activityResult.rows,
+        activityDates: activityDatesResult.rows.map((row) => row.date),
+        topicPerformance: performanceResult.rows.filter(
+          (row) => row.category === 'topic'
+        ),
+        difficultyPerformance: performanceResult.rows.filter(
+          (row) => row.category === 'difficulty'
+        ),
+        achievements: achievementsResult.rows,
+        milestones: milestonesResult.rows,
+      },
+    })
+  } catch (error) {
+    console.error('Dashboard progress error:', error.message)
+
+    return res.status(500).json({
+      success: false,
+      message: 'Unable to fetch learning progress.',
+    })
+  }
+}
