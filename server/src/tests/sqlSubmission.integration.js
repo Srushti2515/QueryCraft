@@ -23,9 +23,37 @@ const submit = async (baseUrl, token, questionId, query, clientClaims = {}) => {
   const result = await response.json();
   assert.equal(response.status, 200, result.message);
   assert.equal(result.success, true);
+  assert.equal(result.attempted, true);
+  assert.equal(typeof result.solved, 'boolean');
   assert.equal(/expected_query|fixture_data|expectedResults/i.test(JSON.stringify(result)), false);
   return result;
 };
+
+const getQuestions = async (baseUrl, token) => {
+  const response = await fetch(`${baseUrl}/api/questions`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, result.message);
+  assert.equal(result.success, true);
+  assert.equal(Array.isArray(result.questions), true);
+  assert.equal(/expected_query|fixture_data|expectedResults/i.test(JSON.stringify(result)), false);
+  assert.equal(new Set(result.questions.map((question) => String(question.id))).size, result.questions.length);
+  return result.questions;
+};
+
+const questionStatus = (questions, questionId) => {
+  const question = questions.find((item) => String(item.id) === String(questionId));
+  assert.ok(question, `Question ${questionId} should be present in the practice list.`);
+  return question.solved ? 'Solved' : question.attempted ? 'Attempted' : 'Not Attempted';
+};
+
+const progressCounts = (questions) => ({
+  total: questions.length,
+  attempted: questions.filter((question) => question.attempted).length,
+  solved: questions.filter((question) => question.solved).length,
+  remaining: questions.filter((question) => !question.solved).length,
+});
 
 const runQuery = async (baseUrl, token, query) => {
   const response = await fetch(`${baseUrl}/api/sql/run`, {
@@ -83,6 +111,17 @@ try {
     server.once('error', reject);
   });
   const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const initialQuestions = await getQuestions(baseUrl, token);
+  const initialReferenceQuestions = await getQuestions(baseUrl, referenceToken);
+  assert.equal(questionStatus(initialQuestions, 15), 'Not Attempted');
+  assert.equal(questionStatus(initialReferenceQuestions, 15), 'Not Attempted');
+  assert.deepEqual(progressCounts(initialQuestions), {
+    total: questionSeedRows.length,
+    attempted: 0,
+    solved: 0,
+    remaining: questionSeedRows.length,
+  });
 
   const playgroundResult = await runQuery(
     baseUrl,
@@ -182,6 +221,18 @@ try {
     }
   );
   assert.deepEqual([firstCorrect.status, firstCorrect.passedTestCases, firstCorrect.totalTestCases, firstCorrect.pointsAwarded], ['Passed', 2, 2, 20]);
+  assert.deepEqual([firstCorrect.solved, firstCorrect.progressStatus], [true, 'Solved']);
+
+  const afterFirstSolve = await getQuestions(baseUrl, token);
+  const otherUserAfterFirstSolve = await getQuestions(baseUrl, referenceToken);
+  assert.equal(questionStatus(afterFirstSolve, 15), 'Solved');
+  assert.equal(questionStatus(otherUserAfterFirstSolve, 15), 'Not Attempted');
+  assert.deepEqual(progressCounts(afterFirstSolve), {
+    total: questionSeedRows.length,
+    attempted: 1,
+    solved: 1,
+    remaining: questionSeedRows.length - 1,
+  });
 
   const repeatedCorrect = await submit(
     baseUrl,
@@ -216,6 +267,21 @@ try {
     }
   );
   assert.deepEqual([incorrect.status, incorrect.passedTestCases, incorrect.totalTestCases], ['Failed', 0, 2]);
+  assert.equal(incorrect.solved, true, 'A failed resubmission must not unset a previously solved status.');
+
+  const firstFailedAttempt = await submit(
+    baseUrl,
+    token,
+    4,
+    'SELECT missing_column FROM students'
+  );
+  assert.deepEqual(
+    [firstFailedAttempt.status, firstFailedAttempt.solved, firstFailedAttempt.progressStatus],
+    ['Failed', false, 'Attempted']
+  );
+  const afterFailedAttempt = await getQuestions(baseUrl, token);
+  assert.equal(questionStatus(afterFailedAttempt, 4), 'Attempted');
+  assert.equal(questionStatus(afterFailedAttempt, 1), 'Not Attempted');
 
   const orderedCorrect = await submit(
     baseUrl,
@@ -299,6 +365,21 @@ try {
   assert.deepEqual([invalidColumn.status, invalidColumn.passedTestCases, invalidColumn.totalTestCases], ['Failed', 0, 2]);
   assert.match(invalidColumn.feedback, /column could not be found/i);
 
+  const refreshedToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const refreshedUserQuestions = await getQuestions(baseUrl, refreshedToken);
+  const beforeReferenceSubmissions = await getQuestions(baseUrl, referenceToken);
+  assert.deepEqual(progressCounts(refreshedUserQuestions), {
+    total: questionSeedRows.length,
+    attempted: 5,
+    solved: 4,
+    remaining: questionSeedRows.length - 4,
+  });
+  assert.equal(questionStatus(refreshedUserQuestions, 4), 'Attempted');
+  assert.equal(questionStatus(refreshedUserQuestions, 15), 'Solved');
+  assert.equal(questionStatus(refreshedUserQuestions, 1), 'Not Attempted');
+  assert.equal(questionStatus(beforeReferenceSubmissions, 4), 'Not Attempted');
+  assert.equal(questionStatus(beforeReferenceSubmissions, 15), 'Not Attempted');
+
   const stored = await pool.query(
     `SELECT COUNT(*)::INTEGER AS attempts,
             COUNT(*) FILTER (WHERE is_correct)::INTEGER AS correct,
@@ -309,7 +390,8 @@ try {
     [userId]
   );
   const activity = await pool.query(
-    `SELECT COUNT(*)::INTEGER AS count
+    `SELECT COUNT(*)::INTEGER AS count,
+            COUNT(DISTINCT reference_id)::INTEGER AS distinct_questions
      FROM learning_activity
      WHERE user_id = $1 AND activity_type = 'question_solved'`,
     [userId]
@@ -322,8 +404,9 @@ try {
       stored.rows[0].timestamped,
       stored.rows[0].partial_attempts,
       activity.rows[0].count,
+      activity.rows[0].distinct_questions,
     ],
-    [14, 5, 60, 14, 1, 4]
+    [15, 5, 60, 15, 1, 4, 4]
   );
 
   for (const question of questionSeedRows) {
@@ -333,6 +416,10 @@ try {
       question.id,
       questionReferenceQueries[question.id]
     );
+    if (question.id === 1) {
+      assert.equal(questionStatus(await getQuestions(baseUrl, referenceToken), 1), 'Solved');
+      assert.equal(questionStatus(await getQuestions(baseUrl, refreshedToken), 1), 'Not Attempted');
+    }
     assert.deepEqual(
       [referenceAnswer.status, referenceAnswer.passedTestCases, referenceAnswer.totalTestCases, referenceAnswer.pointsAwarded],
       ['Passed', 2, 2, question.points],
@@ -340,9 +427,24 @@ try {
     );
   }
 
+  const referenceAfterAllQuestions = await getQuestions(baseUrl, referenceToken);
+  const userAfterReferenceSubmissions = await getQuestions(baseUrl, refreshedToken);
+  assert.deepEqual(progressCounts(referenceAfterAllQuestions), {
+    total: questionSeedRows.length,
+    attempted: questionSeedRows.length,
+    solved: questionSeedRows.length,
+    remaining: 0,
+  });
+  assert.deepEqual(progressCounts(userAfterReferenceSubmissions), {
+    total: questionSeedRows.length,
+    attempted: 5,
+    solved: 4,
+    remaining: questionSeedRows.length - 4,
+  });
+
   console.log('SQL Playground integration checks passed: valid queries, SQL errors, empty/multiple statements, write/DDL/schema/table rejection, timeout, connection failure, submission scoring, duplicate awards, ordering, unordered rows, numeric aggregates, and all 50 seeded reference answers.');
 } catch (error) {
-  console.error('SQL submission integration check failed:', error.message);
+  console.error('SQL submission integration check failed:', error.code || error.message || 'Unexpected integration check error.');
   process.exitCode = 1;
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));

@@ -5,7 +5,7 @@ import pool from '../config/db.js'
 export const getDashboardStats = async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT COUNT(*)::INTEGER AS total_questions_solved
+      `SELECT COUNT(DISTINCT question_id)::INTEGER AS total_questions_solved
        FROM submissions
        WHERE user_id = $1
        AND is_correct = TRUE`,

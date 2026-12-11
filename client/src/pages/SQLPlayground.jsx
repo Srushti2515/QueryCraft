@@ -24,6 +24,8 @@ const sampleQueries = {
   'Employee Departments': `SELECT e.name, d.department_name\nFROM employees e\nJOIN departments d\nON e.department_id = d.id;`,
 }
 
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+
 const tables = [
   {
     name: 'students',
@@ -43,7 +45,15 @@ const tables = [
   },
 ]
 
-export default function SQLPlayground({ isDark = true, question = null, questions = [], onSelectQuestion, }) {
+export default function SQLPlayground({
+  isDark = true,
+  question = null,
+  questions = [],
+  onSelectQuestion,
+  onQuestionStatusUpdate,
+  questionDetailStatus = 'idle',
+  questionDetailError = '',
+}) {
   const [query, setQuery] = useState(sampleQueries['All Students'])
   const [selectedSample, setSelectedSample] = useState('All Students')
   const [expandedTables, setExpandedTables] = useState(['students'])
@@ -122,7 +132,7 @@ const submitAnswer = async () => {
       return
     }
 
-    const response = await fetch('http://localhost:5000/api/sql/submit', {
+    const response = await fetch(`${API_BASE}/sql/submit`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -142,6 +152,11 @@ const submitAnswer = async () => {
       return
     }
 
+    onQuestionStatusUpdate?.({
+      questionId: question.id,
+      attempted: data.attempted === true,
+      solved: data.solved === true,
+    })
     setSubmissionResult(data)
     setSubmissionStatus(data.passed ? 'passed' : 'failed')
   } catch {
@@ -209,7 +224,7 @@ const runQuery = async () => {
       return
     }
 
-    const response = await fetch('http://localhost:5000/api/sql/run', {
+    const response = await fetch(`${API_BASE}/sql/run`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -318,18 +333,30 @@ const runQuery = async () => {
           Selected Practice Question
         </p>
         <h2 className="text-xl font-bold">{question.title}</h2>
+        {questionDetailStatus === 'loading' && (
+          <p className={`mt-2 text-xs ${muted}`} role="status">Loading question details…</p>
+        )}
+        {questionDetailStatus === 'error' && (
+          <p className="mt-2 text-xs text-rose-500" role="alert">{questionDetailError}</p>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
-        <span className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-500">
-          {question.difficulty}
-        </span>
-        <span className={`rounded-lg border px-3 py-1.5 text-xs ${panel}`}>
-          {question.topic}
-        </span>
-        <span className="rounded-lg bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-500">
-          {question.points} Points
-        </span>
+        {question.difficulty && (
+          <span className="rounded-lg bg-amber-500/10 px-3 py-1.5 text-xs font-medium text-amber-500">
+            {question.difficulty}
+          </span>
+        )}
+        {question.topic && (
+          <span className={`rounded-lg border px-3 py-1.5 text-xs ${panel}`}>
+            {question.topic}
+          </span>
+        )}
+        {question.points !== null && question.points !== undefined && (
+          <span className="rounded-lg bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-500">
+            {question.points} Points
+          </span>
+        )}
       </div>
     </div>
 
@@ -341,6 +368,28 @@ const runQuery = async () => {
         {question.description}
       </p>
     </div>
+    {question.requirements && (
+      <div className="mt-4">
+        <h3 className="mb-2 text-sm font-semibold">Requirements</h3>
+        <p className={`text-sm leading-7 ${muted}`}>{question.requirements}</p>
+      </div>
+    )}
+    {(question.sampleInput || question.sampleOutput) && (
+      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        {question.sampleInput && (
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Sample Input</h3>
+            <pre className={`overflow-x-auto rounded-lg p-3 text-xs ${inputBg}`}>{question.sampleInput}</pre>
+          </div>
+        )}
+        {question.sampleOutput && (
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Sample Output</h3>
+            <pre className={`overflow-x-auto rounded-lg p-3 text-xs ${inputBg}`}>{question.sampleOutput}</pre>
+          </div>
+        )}
+      </div>
+    )}
     <div className="mt-5 flex items-center justify-between">
   <button
     onClick={goToPreviousQuestion}

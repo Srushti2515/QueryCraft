@@ -1,10 +1,10 @@
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import SQLCourses from './course'
 import Profile from './Profile'
 import MyProgress from './MyProgress'
 import Achievements from './Achievements'
-import PracticeQuestions, { questions } from './PracticeQuestions'
+import PracticeQuestions from './PracticeQuestions'
 import SQLPlayground from './SQLPlayground'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -182,11 +182,57 @@ function Dashboard() {
 
   const [activePage, setActivePage] = useState('Dashboard')
   const [selectedQuestion, setSelectedQuestion] = useState(null)
+  const [practiceQuestions, setPracticeQuestions] = useState([])
+  const [questionDetailStatus, setQuestionDetailStatus] = useState('idle')
+  const [questionDetailError, setQuestionDetailError] = useState('')
+  const questionRequest = useRef(null)
 
-  const openQuestion = (question) => {
-  setSelectedQuestion(question)
-  setActivePage('SQL Playground')
-}
+  const openQuestion = async (question) => {
+    questionRequest.current?.abort()
+    const controller = new AbortController()
+    questionRequest.current = controller
+    setSelectedQuestion(question)
+    setQuestionDetailStatus('loading')
+    setQuestionDetailError('')
+    setActivePage('SQL Playground')
+
+    try {
+      const token = localStorage.getItem('querycraft_token')
+      if (!token) throw new Error('Please log in again to open this question.')
+
+      const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+      const response = await fetch(`${apiUrl}/questions/${question.id}`, {
+        headers: { Authorization: `Bearer ${token}` },
+        signal: controller.signal,
+      })
+      const data = await response.json()
+      if (!response.ok || !data.success || !data.question) {
+        throw new Error(data.message || 'Unable to load this practice question.')
+      }
+
+      if (!controller.signal.aborted) {
+        setSelectedQuestion(data.question)
+        setQuestionDetailStatus('loaded')
+      }
+    } catch (error) {
+      if (error.name !== 'AbortError' && !controller.signal.aborted) {
+        setQuestionDetailStatus('error')
+        setQuestionDetailError(error.message || 'Unable to load this practice question.')
+      }
+    }
+  }
+
+  const updateQuestionStatus = ({ questionId, attempted, solved }) => {
+    const matchesQuestion = (item) => String(item.id) === String(questionId)
+    setPracticeQuestions((items) => items.map((item) => (
+      matchesQuestion(item)
+        ? { ...item, attempted, solved }
+        : item
+    )))
+    setSelectedQuestion((item) => item && matchesQuestion(item)
+      ? { ...item, attempted, solved }
+      : item)
+  }
   const [isDark, setIsDark] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
@@ -517,9 +563,21 @@ function Dashboard() {
   ) : activePage === 'Achievements' ? (
   <Achievements isDark={isDark} />
   ) : activePage === 'Practice Questions' ? (
-  <PracticeQuestions isDark={isDark} navigateTo={navigateTo} onSelectQuestion={openQuestion} />
+  <PracticeQuestions
+    isDark={isDark}
+    onSelectQuestion={openQuestion}
+    onQuestionsLoaded={setPracticeQuestions}
+  />
   ) : activePage === 'SQL Playground' ? (
-<SQLPlayground isDark={isDark} question={selectedQuestion} questions={questions} onSelectQuestion={setSelectedQuestion} />
+<SQLPlayground
+  isDark={isDark}
+  question={selectedQuestion}
+  questions={practiceQuestions}
+  onSelectQuestion={openQuestion}
+  onQuestionStatusUpdate={updateQuestionStatus}
+  questionDetailStatus={questionDetailStatus}
+  questionDetailError={questionDetailError}
+/>
 ) : (
   <SectionPlaceholder
     page={activePage}
