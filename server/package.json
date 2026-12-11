@@ -5,7 +5,9 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "node --watch server.js"
+    "dev": "node --watch server.js",
+    "seed:question-tests": "node src/config/seedQuestionTestCases.js",
+    "test:sql-submissions": "node src/tests/sqlSubmission.integration.js"
   },
   "keywords": [],
   "author": "",

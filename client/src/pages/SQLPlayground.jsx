@@ -1,5 +1,5 @@
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
 import {
   Play,
@@ -23,13 +23,6 @@ const sampleQueries = {
   'High Scoring Students': `SELECT name, marks\nFROM students\nWHERE marks > 75\nORDER BY marks DESC;`,
   'Employee Departments': `SELECT e.name, d.department_name\nFROM employees e\nJOIN departments d\nON e.department_id = d.id;`,
 }
-
-const initialResults = [
-  { id: 1, name: 'Aarav Sharma', email: 'aarav@example.com', department: 'Computer Science', marks: 88 },
-  { id: 2, name: 'Priya Patil', email: 'priya@example.com', department: 'Information Technology', marks: 92 },
-  { id: 3, name: 'Rahul Verma', email: 'rahul@example.com', department: 'Computer Science', marks: 79 },
-  { id: 4, name: 'Sneha Kulkarni', email: 'sneha@example.com', department: 'Electronics', marks: 85 },
-]
 
 const tables = [
   {
@@ -56,25 +49,109 @@ export default function SQLPlayground({ isDark = true, question = null, question
   const [expandedTables, setExpandedTables] = useState(['students'])
   const [results, setResults] = useState([])
   const [columns, setColumns] = useState([])
+  const [executionTimeMs, setExecutionTimeMs] = useState(null)
   const [message, setMessage] = useState('Run your query to see results here.')
   const [status, setStatus] = useState('idle')
   const [activeTab, setActiveTab] = useState('results')
   const [submissionStatus, setSubmissionStatus] = useState('idle')
   const [submissionMessage, setSubmissionMessage] = useState('')
+  const [submissionResult, setSubmissionResult] = useState(null)
+  const [submissionQuestionId, setSubmissionQuestionId] = useState(question?.id)
+  const [isSubmitting, setIsSubmitting] = useState(false)
+  const submissionLock = useRef(false)
 
   const currentQuestionIndex = questions.findIndex(
   (item) => item.id === question?.id
 )
+const displayedSubmissionStatus = submissionQuestionId === question?.id
+  ? submissionStatus
+  : 'idle'
+const displayedSubmissionResult = submissionQuestionId === question?.id
+  ? submissionResult
+  : null
+const displayedSubmissionMessage = submissionQuestionId === question?.id
+  ? submissionMessage
+  : ''
+
+const clearSubmissionFeedback = () => {
+  setSubmissionQuestionId(question?.id)
+  setSubmissionStatus('idle')
+  setSubmissionMessage('')
+  setSubmissionResult(null)
+}
 
 const goToPreviousQuestion = () => {
+  if (isSubmitting) return
   if (currentQuestionIndex > 0) {
     onSelectQuestion?.(questions[currentQuestionIndex - 1])
   }
 }
 
 const goToNextQuestion = () => {
+  if (isSubmitting) return
   if (currentQuestionIndex >= 0 && currentQuestionIndex < questions.length - 1) {
     onSelectQuestion?.(questions[currentQuestionIndex + 1])
+  }
+}
+
+const submitAnswer = async () => {
+  if (submissionLock.current) return
+  submissionLock.current = true
+  setIsSubmitting(true)
+  setSubmissionQuestionId(question?.id)
+  setSubmissionResult(null)
+  setSubmissionMessage('')
+
+  try {
+    if (!question?.id) {
+      setSubmissionStatus('error')
+      setSubmissionMessage('Select a practice question before submitting an answer.')
+      return
+    }
+    if (!query.trim()) {
+      setSubmissionStatus('error')
+      setSubmissionMessage('Enter a SQL query before submitting your answer.')
+      return
+    }
+
+    setSubmissionStatus('loading')
+    const token = localStorage.getItem('querycraft_token')
+    if (!token) {
+      setSubmissionStatus('error')
+      setSubmissionMessage('Please log in again before submitting an answer.')
+      return
+    }
+
+    const response = await fetch('http://localhost:5000/api/sql/submit', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ questionId: question.id, query }),
+    })
+    const data = await response.json()
+
+    if (!response.ok || !data.success) {
+      setSubmissionStatus('error')
+      setSubmissionMessage(
+        typeof data?.message === 'string'
+          ? data.message
+          : 'We could not check this answer. Please try again.'
+      )
+      return
+    }
+
+    setSubmissionResult(data)
+    setSubmissionStatus(data.passed ? 'passed' : 'failed')
+  } catch {
+    setSubmissionStatus('error')
+    setSubmissionMessage(
+      'The SQL service could not be reached. Your query is still available in the editor; please try again.'
+    )
+  } finally {
+    submissionLock.current = false
+    setIsSubmitting(false)
   }
 }
 
@@ -94,22 +171,25 @@ const goToNextQuestion = () => {
   }
 
   const loadSample = (name) => {
+    clearSubmissionFeedback()
     setSelectedSample(name)
     setQuery(sampleQueries[name])
+    setExecutionTimeMs(null)
     setStatus('idle')
-    setMessage('Sample query loaded. Click Run Query to preview the output.')
+    setMessage('Sample query loaded. Click Run Query to run the query.')
     setResults([])
     setColumns([])
   }
 
-  // Frontend demonstration only. Real SQL execution will be connected later.
-  
 const runQuery = async () => {
+  setExecutionTimeMs(null)
+
   if (!query.trim()) {
     setStatus('error')
     setMessage('Please enter a SQL query first.')
     setResults([])
     setColumns([])
+    setActiveTab('messages')
     return
   }
 
@@ -123,7 +203,10 @@ const runQuery = async () => {
     const token = localStorage.getItem('querycraft_token')
 
     if (!token) {
-      throw new Error('Please log in again. Authentication token not found.')
+      setStatus('error')
+      setMessage('Please log in again before running a query.')
+      setActiveTab('messages')
+      return
     }
 
     const response = await fetch('http://localhost:5000/api/sql/run', {
@@ -138,27 +221,51 @@ const runQuery = async () => {
     const data = await response.json()
 
     if (!response.ok || !data.success) {
-      throw new Error(data.message || 'Query execution failed.')
+      if (Number.isFinite(data?.executionTimeMs)) {
+        setExecutionTimeMs(data.executionTimeMs)
+      }
+      setStatus('error')
+      setMessage(
+        typeof data?.message === 'string'
+          ? data.message
+          : 'We could not run this query. Check the SQL and try again.'
+      )
+      setResults([])
+      setColumns([])
+      setActiveTab('messages')
+      return
     }
 
     setColumns(data.data.columns || [])
     setResults(data.data.rows || [])
+    setExecutionTimeMs(
+      Number.isFinite(data.data.executionTimeMs)
+        ? data.data.executionTimeMs
+        : null
+    )
     setStatus('success')
     setMessage(
-      `Query executed successfully. ${data.data.rowCount} rows returned.`
+      data.data.truncated
+        ? `Query executed successfully. The first ${data.data.rowCount} rows are shown (maximum ${data.data.rowLimit}).`
+        : `Query executed successfully. ${data.data.rowCount} rows returned.`
     )
-  } catch (error) {
+  } catch {
     setStatus('error')
-    setMessage(error.message || 'Unable to execute query.')
+    setMessage(
+      'The SQL service could not be reached or returned an unexpected response. Please try again.'
+    )
     setResults([])
     setColumns([])
+    setActiveTab('messages')
   }
 }
 
 
   const resetQuery = () => {
+    clearSubmissionFeedback()
     setQuery(sampleQueries['All Students'])
     setSelectedSample('All Students')
+    setExecutionTimeMs(null)
     setResults([])
     setColumns([])
     setStatus('idle')
@@ -166,7 +273,9 @@ const runQuery = async () => {
   }
 
   const clearQuery = () => {
+    clearSubmissionFeedback()
     setQuery('')
+    setExecutionTimeMs(null)
     setResults([])
     setColumns([])
     setStatus('idle')
@@ -196,15 +305,7 @@ const runQuery = async () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className={`rounded-lg border px-3 py-2 text-xs ${panel}`}>
-            <Database size={14} className="mr-2 inline text-cyan-500" />
-            Demo Database
-          </span>
-          <span className="rounded-lg bg-amber-500/10 px-3 py-2 text-xs font-medium text-amber-500">
-            Preview Mode
-          </span>
-        </div>
+        <div className="flex items-center gap-2"></div>
       </div>
 
       
@@ -243,7 +344,7 @@ const runQuery = async () => {
     <div className="mt-5 flex items-center justify-between">
   <button
     onClick={goToPreviousQuestion}
-    disabled={currentQuestionIndex <= 0}
+    disabled={currentQuestionIndex <= 0 || isSubmitting}
     className={`rounded-lg border px-4 py-2 text-sm font-medium transition ${
       currentQuestionIndex <= 0
         ? 'cursor-not-allowed opacity-40'
@@ -261,7 +362,8 @@ const runQuery = async () => {
     onClick={goToNextQuestion}
     disabled={
       currentQuestionIndex < 0 ||
-      currentQuestionIndex >= questions.length - 1
+      currentQuestionIndex >= questions.length - 1 ||
+      isSubmitting
     }
     className={`rounded-lg border px-4 py-2 text-sm font-medium transition ${
       currentQuestionIndex < 0 ||
@@ -294,7 +396,6 @@ const runQuery = async () => {
 
           <div className={`mb-4 rounded-lg p-3 ${inputBg}`}>
             <p className="text-sm font-medium">querycraft_db</p>
-            <p className={`mt-1 text-xs ${muted}`}>Connected to demo schema</p>
           </div>
 
           <div className="space-y-2">
@@ -355,6 +456,7 @@ const runQuery = async () => {
 
               <select
                 value={selectedSample}
+                disabled={isSubmitting}
                 onChange={(e) => loadSample(e.target.value)}
                 className={`rounded-lg border px-3 py-2 text-xs outline-none ${
                   isDark
@@ -374,8 +476,18 @@ const runQuery = async () => {
                 language="sql"
                 theme={isDark ? 'vs-dark' : 'light'}
                 value={query}
-                onChange={(value) => setQuery(value || '')}
+                onChange={(value) => {
+                  setQuery(value || '')
+                  setExecutionTimeMs(null)
+                  if (!submissionLock.current) {
+                    setSubmissionQuestionId(question?.id)
+                    setSubmissionStatus('idle')
+                    setSubmissionMessage('')
+                    setSubmissionResult(null)
+                  }
+                }}
                 options={{
+                  readOnly: isSubmitting,
                   minimap: { enabled: false },
                   fontSize: 14,
                   lineNumbers: 'on',
@@ -394,6 +506,7 @@ const runQuery = async () => {
               <div className="flex flex-wrap gap-2">
                 <button
                   onClick={resetQuery}
+                  disabled={isSubmitting}
                   className={`rounded-lg border px-3 py-2 text-xs transition ${
                     isDark ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-100'
                   }`}
@@ -404,6 +517,7 @@ const runQuery = async () => {
 
                 <button
                   onClick={clearQuery}
+                  disabled={isSubmitting}
                   className={`rounded-lg border px-3 py-2 text-xs transition ${
                     isDark ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-100'
                   }`}
@@ -425,41 +539,69 @@ const runQuery = async () => {
 
               <button
                 onClick={runQuery}
+                disabled={isSubmitting}
                 className="rounded-lg bg-cyan-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-500"
               >
                 <Play size={15} className="mr-2 inline" />
                 Run Query
               </button>
               <button
-  onClick={() => {
-    setSubmissionStatus('idle')
-    setSubmissionMessage(
-      'Answer evaluation will be available after backend integration.'
-    )
-  }}
-  className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500"
+  onClick={submitAnswer}
+  disabled={isSubmitting || !question}
+  className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50"
 >
-  <CheckCircle2 size={15} className="mr-2 inline" />
-  Submit Answer
+  <CheckCircle2 size={15} className={`mr-2 inline ${submissionStatus === 'loading' ? 'animate-pulse' : ''}`} />
+  {submissionStatus === 'loading' ? 'Checking Answer…' : 'Submit Answer'}
 </button>
             </div>
           </section>
 
 
           {/* Results card */}
-          {submissionMessage && (
+{displayedSubmissionStatus !== 'idle' && (
   <div
     className={`mb-4 rounded-xl border p-4 text-sm ${
-      isDark
-        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-        : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+      displayedSubmissionStatus === 'passed'
+        ? isDark
+          ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+          : 'border-emerald-200 bg-emerald-50 text-emerald-700'
+        : displayedSubmissionStatus === 'loading'
+          ? isDark
+            ? 'border-cyan-500/30 bg-cyan-500/10 text-cyan-300'
+            : 'border-cyan-200 bg-cyan-50 text-cyan-700'
+          : isDark
+            ? 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+            : 'border-rose-200 bg-rose-50 text-rose-700'
     }`}
   >
     <div className="flex items-center gap-2 font-semibold">
-      <CheckCircle2 size={17} />
-      Submission Feedback
+      {displayedSubmissionStatus === 'passed'
+        ? <CheckCircle2 size={17} />
+        : <AlertCircle size={17} />}
+      {displayedSubmissionStatus === 'loading'
+        ? 'Checking answer'
+        : displayedSubmissionStatus === 'passed'
+          ? 'Passed'
+          : displayedSubmissionStatus === 'failed'
+            ? 'Failed'
+            : 'Could not check answer'}
     </div>
-    <p className="mt-2">{submissionMessage}</p>
+    {displayedSubmissionResult && (
+      <p className="mt-2 font-medium">
+        {displayedSubmissionResult.passedTestCases} of {displayedSubmissionResult.totalTestCases} test cases passed.
+        {' '}
+        {displayedSubmissionResult.pointsAwarded > 0
+          ? `${displayedSubmissionResult.pointsAwarded} points awarded.`
+          : displayedSubmissionResult.passed && displayedSubmissionResult.alreadySolved
+            ? 'Points were already awarded for this question.'
+            : 'No points awarded.'}
+      </p>
+    )}
+    <p className="mt-2">
+      {displayedSubmissionStatus === 'loading'
+        ? 'Running your query against the question test data…'
+        : displayedSubmissionResult?.feedback || displayedSubmissionMessage}
+    </p>
   </div>
 )}
           <section className={`overflow-hidden rounded-2xl border ${panel}`}>
@@ -484,12 +626,11 @@ const runQuery = async () => {
                   Messages
                 </button>
               </div>
-
-              {status === 'success' && activeTab === 'results' && (
-                <span className="text-xs text-emerald-500">
-                  <CheckCircle2 size={14} className="mr-1 inline" />
-                  Preview generated
-                </span>
+              {executionTimeMs !== null && (
+                <div className={`flex items-center gap-1.5 text-xs ${muted}`}>
+                  <Clock3 size={14} className="text-cyan-500" />
+                  Execution time: {executionTimeMs.toFixed(2)} ms
+                </div>
               )}
             </div>
 
@@ -526,7 +667,7 @@ const runQuery = async () => {
                   <div className={`border-t px-4 py-3 text-xs ${muted} ${
                     isDark ? 'border-slate-700' : 'border-slate-200'
                   }`}>
-                    {results.length} preview rows
+                    {results.length} rows
                   </div>
                 </div>
               ) : (
@@ -534,7 +675,7 @@ const runQuery = async () => {
                   <Database size={30} className={`mb-3 ${muted}`} />
                   <p className="text-sm font-medium">No results to display</p>
                   <p className={`mt-2 text-xs ${muted}`}>
-                    Run a sample query to see its simulated output.
+                    Run a sample query to see its output.
                   </p>
                 </div>
               )
@@ -548,7 +689,12 @@ const runQuery = async () => {
                   )}
                   Query messages
                 </div>
-                <p className={`mt-3 text-xs leading-6 ${muted}`}>{message}</p>
+                <p
+                  role={status === 'error' ? 'alert' : undefined}
+                  className={`mt-3 text-xs leading-6 ${muted}`}
+                >
+                  {message}
+                </p>
               </div>
             )}
 
@@ -560,9 +706,6 @@ const runQuery = async () => {
             </div>
           </section>
 
-          <p className={`text-xs leading-5 ${muted}`}>
-            Note: This is a frontend demonstration. Query results are simulated and are not produced by PostgreSQL.
-          </p>
         </div>
       </div>
     </div>

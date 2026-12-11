@@ -71,7 +71,29 @@ CREATE TABLE submissions (
     is_correct BOOLEAN DEFAULT FALSE,
     score INTEGER DEFAULT 0 CHECK (score >= 0),
     execution_time_ms INTEGER,
+    passed_test_cases INTEGER NOT NULL DEFAULT 0 CHECK (passed_test_cases >= 0),
+    total_test_cases INTEGER NOT NULL DEFAULT 0 CHECK (total_test_cases >= 0),
     submitted_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Private grading fixtures and reference queries. These records are only read
+-- by the authenticated submission controller and are never returned to clients.
+CREATE TABLE question_test_fixtures (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    fixture_key VARCHAR(80) NOT NULL UNIQUE,
+    fixture_data JSONB NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE question_test_cases (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    question_id BIGINT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+    fixture_id BIGINT NOT NULL REFERENCES question_test_fixtures(id) ON DELETE CASCADE,
+    expected_query TEXT NOT NULL,
+    order_matters BOOLEAN NOT NULL DEFAULT FALSE,
+    case_order INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (question_id, fixture_id),
+    UNIQUE (question_id, case_order)
 );
 
 -- 7. LEARNING ACTIVITY
@@ -125,6 +147,9 @@ ON submissions(user_id);
 
 CREATE INDEX idx_submissions_question_id
 ON submissions(question_id);
+
+CREATE INDEX idx_question_test_cases_question_id
+ON question_test_cases(question_id, case_order);
 
 CREATE INDEX idx_activity_user_date
 ON learning_activity(user_id, activity_date);
