@@ -57,15 +57,10 @@ export default function SQLTutorials({ theme, navigateTo }) {
     })
   }, [allTutorials, search, category])
 
-  useEffect(() => {
-    if (!tutorials.some((tutorial) => String(tutorial.id) === String(selectedTutorialId))) {
-      setSelectedTutorialId(tutorials[0]?.id || null)
-    }
-  }, [tutorials, selectedTutorialId])
-
-  const selectedIndex = tutorials.findIndex(
+  const storedSelectedIndex = tutorials.findIndex(
     (tutorial) => String(tutorial.id) === String(selectedTutorialId)
   )
+  const selectedIndex = storedSelectedIndex >= 0 ? storedSelectedIndex : (tutorials.length ? 0 : -1)
   const selectedTutorial = selectedIndex >= 0 ? tutorials[selectedIndex] : null
 
   return (
@@ -149,8 +144,8 @@ export default function SQLTutorials({ theme, navigateTo }) {
                 <button
                   key={tutorial.id}
                   onClick={() => setSelectedTutorialId(tutorial.id)}
-                  aria-current={String(selectedTutorialId) === String(tutorial.id) ? 'page' : undefined}
-                  className={`w-full rounded-lg p-3 text-left transition ${String(selectedTutorialId) === String(tutorial.id) ? 'bg-[#286D68] text-white' : `${theme.hover} ${theme.text}`}`}
+                  aria-current={String(selectedTutorial?.id) === String(tutorial.id) ? 'page' : undefined}
+                  className={`w-full rounded-lg p-3 text-left transition ${String(selectedTutorial?.id) === String(tutorial.id) ? 'bg-[#286D68] text-white' : `${theme.hover} ${theme.text}`}`}
                 >
                   <span className="block text-xs font-semibold">{tutorial.title}</span>
                   <span className="mt-1 block text-[10px] opacity-75">{tutorial.category} · {tutorial.difficulty}</span>

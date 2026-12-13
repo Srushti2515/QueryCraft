@@ -1,5 +1,16 @@
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models'
 const DEFAULT_TIMEOUT_MS = 20_000
+const BLOCKED_FINISH_REASONS = new Set([
+  'SAFETY',
+  'RECITATION',
+  'BLOCKLIST',
+  'PROHIBITED_CONTENT',
+  'SPII',
+  'IMAGE_SAFETY',
+  'IMAGE_PROHIBITED_CONTENT',
+  'IMAGE_RECITATION',
+  'IMAGE_OTHER',
+])
 
 export class AssistantServiceError extends Error {
   constructor(status, code, message) {
@@ -96,6 +107,22 @@ export async function generateAssistantReply(messages) {
         )
       }
       if (response.status === 429) {
+        const providerErrorMessage = typeof payload?.error?.message === 'string'
+          ? payload.error.message
+          : ''
+        const quotaExceeded = /(?:exceeded\s+(?:your\s+)?(?:current\s+)?quota|quota\s+(?:has\s+been\s+)?exceeded|quota.{0,40}limit|limit.{0,40}quota|spend\s+cap|prepay)/i
+          .test(providerErrorMessage)
+          || errorDetails.some((detail) => (
+            /quota/i.test(detail?.reason || '')
+            || /QuotaFailure/i.test(detail?.['@type'] || '')
+          ))
+        if (quotaExceeded) {
+          throw new AssistantServiceError(
+            503,
+            'AI_PROVIDER_QUOTA_EXCEEDED',
+            'The AI Assistant has reached its current usage limit. Please try again later or contact your administrator.'
+          )
+        }
         throw new AssistantServiceError(
           503,
           'AI_PROVIDER_BUSY',
@@ -116,15 +143,33 @@ export async function generateAssistantReply(messages) {
       )
     }
 
-    const outputText = payload?.candidates?.[0]?.content?.parts
-      ?.map((part) => (typeof part?.text === 'string' ? part.text : ''))
+    const candidates = Array.isArray(payload?.candidates) ? payload.candidates : []
+    const promptSafetyRatings = payload?.promptFeedback?.safetyRatings
+    const hasBlockedPrompt = Boolean(
+      (payload?.promptFeedback?.blockReason
+        && payload.promptFeedback.blockReason !== 'BLOCK_REASON_UNSPECIFIED')
+      || (Array.isArray(promptSafetyRatings)
+        && promptSafetyRatings.some((rating) => rating?.blocked === true))
+    )
+    const candidateIsBlocked = (candidate) => (
+      BLOCKED_FINISH_REASONS.has(candidate?.finishReason)
+      || (Array.isArray(candidate?.safetyRatings)
+        && candidate.safetyRatings.some((rating) => rating?.blocked === true))
+    )
+    const outputText = candidates
+      .filter((candidate) => !candidateIsBlocked(candidate))
+      .flatMap((candidate) => Array.isArray(candidate?.content?.parts) ? candidate.content.parts : [])
+      .map((part) => (typeof part?.text === 'string' && part.thought !== true ? part.text : ''))
       .join('')
 
     if (typeof outputText !== 'string' || !outputText.trim()) {
+      const responseWasBlocked = hasBlockedPrompt || candidates.some(candidateIsBlocked)
       throw new AssistantServiceError(
-        503,
-        'AI_PROVIDER_EMPTY_RESPONSE',
-        'The AI Assistant did not return an answer. Please try again.'
+        responseWasBlocked ? 422 : 503,
+        responseWasBlocked ? 'AI_PROVIDER_RESPONSE_BLOCKED' : 'AI_PROVIDER_EMPTY_RESPONSE',
+        responseWasBlocked
+          ? 'Gemini could not provide an answer to that message. Try rephrasing it as a SQL learning question.'
+          : 'Gemini returned no answer text. Please try a shorter or rephrased SQL question.'
       )
     }
 

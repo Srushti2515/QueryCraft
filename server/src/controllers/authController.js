@@ -1,7 +1,17 @@
 
-import pool from '../config/db.js';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import pool from '../config/db.js';
+
+const serializeCurrentUser = (user) => ({
+  id: user.id,
+  fullName: user.full_name,
+  email: user.email,
+  profileImage: user.profile_image,
+  bio: user.bio,
+  theme: user.theme_preference,
+  createdAt: user.created_at,
+});
 
 // POST /api/auth/register
 export const registerUser = async (req, res) => {
@@ -201,20 +211,10 @@ export const getCurrentUser = async (req, res) => {
       });
     }
 
-    const user = result.rows[0];
-
     return res.status(200).json({
       success: true,
       message: 'User profile fetched successfully.',
-      user: {
-        id: user.id,
-        fullName: user.full_name,
-        email: user.email,
-        profileImage: user.profile_image,
-        bio: user.bio,
-        theme: user.theme_preference,
-        createdAt: user.created_at,
-      },
+      user: serializeCurrentUser(result.rows[0]),
     });
 
   } catch (error) {
@@ -224,5 +224,77 @@ export const getCurrentUser = async (req, res) => {
       success: false,
       message: 'Unable to fetch user profile.',
     });
+  }
+};
+
+export const updateCurrentUser = async (req, res) => {
+  const body = req.body || {};
+  const updates = [];
+  const values = [req.userId];
+
+  if (Object.hasOwn(body, 'fullName')) {
+    if (typeof body.fullName !== 'string') {
+      return res.status(400).json({ success: false, message: 'Full name must be text.' });
+    }
+    const fullName = body.fullName.trim();
+    if (!fullName || fullName.length > 100) {
+      return res.status(400).json({ success: false, message: 'Full name must contain 1 to 100 characters.' });
+    }
+    values.push(fullName);
+    updates.push(`full_name = $${values.length}`);
+  }
+
+  if (Object.hasOwn(body, 'email')) {
+    if (typeof body.email !== 'string') {
+      return res.status(400).json({ success: false, message: 'Email address must be text.' });
+    }
+    const email = body.email.trim().toLowerCase();
+    if (email.length > 255 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      return res.status(400).json({ success: false, message: 'Enter a valid email address.' });
+    }
+    values.push(email);
+    updates.push(`email = $${values.length}`);
+  }
+
+  if (Object.hasOwn(body, 'bio')) {
+    if (body.bio !== null && typeof body.bio !== 'string') {
+      return res.status(400).json({ success: false, message: 'Bio must be text.' });
+    }
+    const bio = typeof body.bio === 'string' ? body.bio.trim() : '';
+    if (bio.length > 2000) {
+      return res.status(400).json({ success: false, message: 'Bio must be 2,000 characters or fewer.' });
+    }
+    values.push(bio || null);
+    updates.push(`bio = $${values.length}`);
+  }
+
+  if (!updates.length) {
+    return res.status(400).json({ success: false, message: 'Provide a full name, email address, or bio to update.' });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE users
+       SET ${updates.join(', ')}, updated_at = CURRENT_TIMESTAMP
+       WHERE id = $1
+       RETURNING id, full_name, email, profile_image, bio, theme_preference, created_at`,
+      values
+    );
+
+    if (!result.rows.length) {
+      return res.status(404).json({ success: false, message: 'User account not found.' });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Profile updated successfully.',
+      user: serializeCurrentUser(result.rows[0]),
+    });
+  } catch (error) {
+    if (error.code === '23505') {
+      return res.status(409).json({ success: false, message: 'That email address is already in use.' });
+    }
+    console.error('Profile update failed:', error.code || 'DatabaseError');
+    return res.status(500).json({ success: false, message: 'Unable to update your profile.' });
   }
 };

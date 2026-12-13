@@ -1,5 +1,5 @@
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Mail,
   CalendarDays,
@@ -15,25 +15,60 @@ import {
 } from 'lucide-react';
 import useDashboardProgress from '../hooks/useDashboardProgress';
 
-const demoProfile = {
-  name: 'Your Name',
-  username: 'sql_learner',
-  email: 'you@example.com',
-  bio: 'Learning SQL, databases and building problem-solving skills.',
-  level: 'Beginner',
-};
+const EMPTY_PROFILE = { fullName: '', email: '', bio: '' };
+const API_URL = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '');
 
 const EMPTY_ACTIVITY_DATES = [];
 const dateKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 function Profile({ isDark = false }) {
   const { progress, loading: progressLoading, error: progressError } = useDashboardProgress();
-  const [profile, setProfile] = useState(demoProfile);
-  const [formData, setFormData] = useState(demoProfile);
+  const [profile, setProfile] = useState(null);
+  const [formData, setFormData] = useState(EMPTY_PROFILE);
+  const [profileLoading, setProfileLoading] = useState(true);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileError, setProfileError] = useState('');
+  const [profileMessage, setProfileMessage] = useState('');
+  const [profileReloadKey, setProfileReloadKey] = useState(0);
   const [editing, setEditing] = useState(false);
   const [selectedYear, setSelectedYear] = useState(2026);
   const activityDates = progress?.activityDates ?? EMPTY_ACTIVITY_DATES;
   const activityDateSet = useMemo(() => new Set(activityDates), [activityDates]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const loadProfile = async () => {
+      setProfileLoading(true);
+      setProfileError('');
+      try {
+        const token = localStorage.getItem('querycraft_token');
+        if (!token) throw new Error('Please log in again to view your profile.');
+        const response = await fetch(`${API_URL}/auth/me`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success || !data.user) {
+          throw new Error(data.message || 'Unable to load your profile.');
+        }
+        const actualProfile = {
+          fullName: data.user.fullName || '',
+          email: data.user.email || '',
+          bio: data.user.bio || '',
+        };
+        setProfile(actualProfile);
+        setFormData(actualProfile);
+      } catch (error) {
+        if (error.name !== 'AbortError' && !controller.signal.aborted) {
+          setProfileError(error.message || 'Unable to load your profile.');
+        }
+      } finally {
+        if (!controller.signal.aborted) setProfileLoading(false);
+      }
+    };
+    loadProfile();
+    return () => controller.abort();
+  }, [profileReloadKey]);
 
   const colors = isDark
     ? {
@@ -88,14 +123,56 @@ function Profile({ isDark = false }) {
     return '#176B3A';
   };
 
-  const saveProfile = () => {
-    setProfile(formData);
-    setEditing(false);
+  const saveProfile = async () => {
+    setProfileSaving(true);
+    setProfileError('');
+    setProfileMessage('');
+    try {
+      const token = localStorage.getItem('querycraft_token');
+      if (!token) throw new Error('Please log in again to update your profile.');
+      const response = await fetch(`${API_URL}/auth/me`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify(formData),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success || !data.user) {
+        throw new Error(data.message || 'Unable to update your profile.');
+      }
+      const updatedProfile = {
+        fullName: data.user.fullName || '',
+        email: data.user.email || '',
+        bio: data.user.bio || '',
+      };
+      setProfile(updatedProfile);
+      setFormData(updatedProfile);
+      setEditing(false);
+      setProfileMessage('Profile saved successfully.');
+
+      try {
+        const storedUser = JSON.parse(localStorage.getItem('querycraft_user') || '{}');
+        localStorage.setItem('querycraft_user', JSON.stringify({
+          ...storedUser,
+          fullName: updatedProfile.fullName,
+          email: updatedProfile.email,
+        }));
+      } catch {
+        // The saved profile is reloaded from the authenticated API on refresh.
+      }
+    } catch (error) {
+      setProfileError(error.message || 'Unable to update your profile.');
+    } finally {
+      setProfileSaving(false);
+    }
   };
 
   const cancelEditing = () => {
     setFormData(profile);
     setEditing(false);
+    setProfileError('');
   };
 
   const updateField = (field, value) => {
@@ -127,24 +204,22 @@ function Profile({ isDark = false }) {
           <div className="flex flex-col gap-5 sm:flex-row sm:items-start sm:justify-between">
             <div className="flex items-center gap-4">
               <div className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full bg-[#DCE9E8] text-3xl font-bold text-[#19324D]">
-                {profile.name.trim().charAt(0).toUpperCase() || 'U'}
+                {profile?.fullName?.trim().charAt(0).toUpperCase() || 'U'}
               </div>
 
               <div>
-                <h2 className="text-xl font-bold">{profile.name}</h2>
+                <h2 className="text-xl font-bold">{profileLoading ? 'Loading profile…' : profile?.fullName}</h2>
                 <p className={`mt-1 text-sm ${colors.muted}`}>
-                  @{profile.username}
+                  {profile?.email || ''}
                 </p>
-                <span className="mt-2 inline-block rounded-full bg-[#E1F2EA] px-3 py-1 text-xs font-semibold text-[#26734D]">
-                  {profile.level}
-                </span>
               </div>
             </div>
 
             {!editing ? (
               <button
+                disabled={profileLoading || !profile}
                 onClick={() => setEditing(true)}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#19324D] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#284966]"
+                className="inline-flex items-center justify-center gap-2 rounded-lg bg-[#19324D] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#284966] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Pencil size={16} />
                 Edit Profile
@@ -159,13 +234,24 @@ function Profile({ isDark = false }) {
                 </button>
                 <button
                   onClick={saveProfile}
-                  className="inline-flex items-center gap-2 rounded-lg bg-[#2F7D78] px-4 py-2.5 text-sm font-medium text-white"
+                  disabled={profileSaving}
+                  className="inline-flex items-center gap-2 rounded-lg bg-[#2F7D78] px-4 py-2.5 text-sm font-medium text-white disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  <Save size={16} /> Save
+                  <Save size={16} /> {profileSaving ? 'Saving…' : 'Save'}
                 </button>
               </div>
             )}
           </div>
+
+          {profileError ? (
+            <div role="alert" className={`mt-5 rounded-lg border px-4 py-3 text-sm ${isDark ? 'border-rose-900 bg-rose-950/40 text-rose-200' : 'border-red-300 bg-red-50 text-red-800'}`}>
+              {profileError}
+              {!profile && !profileLoading ? (
+                <button type="button" onClick={() => setProfileReloadKey((key) => key + 1)} className="ml-2 font-semibold underline">Try again</button>
+              ) : null}
+            </div>
+          ) : null}
+          {profileMessage ? <p role="status" className={`mt-5 rounded-lg border px-4 py-3 text-sm ${isDark ? 'border-emerald-900 bg-emerald-950/40 text-emerald-200' : 'border-emerald-300 bg-emerald-50 text-emerald-800'}`}>{profileMessage}</p> : null}
 
           <div className="mt-6 grid gap-4 border-t border-current/10 pt-5 sm:grid-cols-2">
             <div>
@@ -174,12 +260,12 @@ function Profile({ isDark = false }) {
               </label>
               {editing ? (
                 <input
-                  value={formData.name}
-                  onChange={(e) => updateField('name', e.target.value)}
+                  value={formData.fullName}
+                  onChange={(e) => updateField('fullName', e.target.value)}
                   className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
                 />
               ) : (
-                <p className="text-sm">{profile.name}</p>
+                <p className="text-sm">{profile?.fullName}</p>
               )}
             </div>
 
@@ -197,42 +283,8 @@ function Profile({ isDark = false }) {
               ) : (
                 <p className="flex items-center gap-2 text-sm">
                   <Mail size={15} className={colors.muted} />
-                  {profile.email}
+                  {profile?.email}
                 </p>
-              )}
-            </div>
-
-            <div>
-              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
-                Username
-              </label>
-              {editing ? (
-                <input
-                  value={formData.username}
-                  onChange={(e) => updateField('username', e.target.value)}
-                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
-                />
-              ) : (
-                <p className="text-sm">@{profile.username}</p>
-              )}
-            </div>
-
-            <div>
-              <label className={`mb-1.5 block text-xs font-medium ${colors.muted}`}>
-                Learning level
-              </label>
-              {editing ? (
-                <select
-                  value={formData.level}
-                  onChange={(e) => updateField('level', e.target.value)}
-                  className={`w-full rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
-                >
-                  <option>Beginner</option>
-                  <option>Intermediate</option>
-                  <option>Advanced</option>
-                </select>
-              ) : (
-                <p className="text-sm">{profile.level}</p>
               )}
             </div>
 
@@ -248,7 +300,7 @@ function Profile({ isDark = false }) {
                   className={`w-full resize-none rounded-lg border px-3 py-2.5 text-sm outline-none ${colors.input}`}
                 />
               ) : (
-                <p className={`text-sm ${colors.muted}`}>{profile.bio}</p>
+                  <p className={`text-sm ${colors.muted}`}>{profile?.bio || 'No bio added yet.'}</p>
               )}
             </div>
           </div>
@@ -354,7 +406,7 @@ function Profile({ isDark = false }) {
                           return (
                             <div
                               key={day.date.toISOString()}
-                              title={`${day.count} learning activities on ${dateLabel}`}
+                              title={`${day.count ? 'Activity recorded' : 'No activity recorded'} on ${dateLabel}`}
                               className="h-[11px] w-[11px] rounded-[2px] transition-transform hover:scale-125"
                               style={{
                                 backgroundColor: getLevelColor(day.count),
@@ -371,17 +423,17 @@ function Profile({ isDark = false }) {
           </div>
 
           <div className={`mt-3 flex flex-wrap items-center justify-between gap-3 text-xs ${colors.muted}`}>
-            <span>{totalActivities} learning activities in {selectedYear} (demo)</span>
+            <span>{progressLoading ? 'Loading activity…' : progressError ? 'Activity data unavailable' : `${activeDays} active days in ${selectedYear}`}</span>
             <div className="flex items-center gap-1.5">
-              <span>Less</span>
-              {[0, 1, 2, 3, 4].map((count) => (
+              <span>No activity</span>
+              {[0, 1].map((count) => (
                 <span
                   key={count}
                   className="h-3 w-3 rounded-[2px]"
                   style={{ backgroundColor: getLevelColor(count) }}
                 />
               ))}
-              <span>More</span>
+              <span>Active</span>
             </div>
           </div>
         </section>
@@ -416,8 +468,7 @@ function Profile({ isDark = false }) {
         </section>
 
         <p className={`text-center text-xs ${colors.muted}`}>
-          Profile and contribution information currently uses sample data.
-          Your real learning history will appear after backend integration.
+          Profile details are saved to your account. Learning activity reflects recorded submissions and study events.
         </p>
       </div>
     </div>

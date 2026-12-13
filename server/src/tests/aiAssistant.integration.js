@@ -43,6 +43,50 @@ const provider = http.createServer(async (req, res) => {
     res.end(JSON.stringify({ error: { message: 'private provider response' } }))
     return
   }
+  if (providerMode === 'rate_limited') {
+    res.writeHead(429, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ error: { status: 'RESOURCE_EXHAUSTED', message: 'private provider rate-limit details' } }))
+    return
+  }
+  if (providerMode === 'quota_exceeded') {
+    res.writeHead(429, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({
+      error: {
+        status: 'RESOURCE_EXHAUSTED',
+        message: 'You exceeded your current quota. Quota exceeded for metric: generate_content_free_tier_requests.',
+      },
+    }))
+    return
+  }
+  if (providerMode === 'empty_response') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ candidates: [] }))
+    return
+  }
+  if (providerMode === 'blocked_prompt') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({
+      promptFeedback: {
+        safetyRatings: [{ category: 'HARM_CATEGORY_DANGEROUS_CONTENT', probability: 'HIGH', blocked: true }],
+      },
+      candidates: [],
+    }))
+    return
+  }
+  if (providerMode === 'blocked_candidate') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({
+      candidates: [{ content: { parts: [] }, finishReason: 'SAFETY' }],
+    }))
+    return
+  }
+  if (providerMode === 'thought_only') {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({
+      candidates: [{ content: { parts: [{ text: 'private reasoning text', thought: true }] }, finishReason: 'STOP' }],
+    }))
+    return
+  }
 
   const sendResponse = () => {
     if (res.destroyed) return
@@ -87,7 +131,7 @@ try {
     testUserIds.push(result.rows[0].id)
     return result.rows[0].id
   }
-  const [userId, otherUserId, historyUserId, timeoutUserId, rateLimitUserId, liveUserId, invalidLiveKeyUserId, invalidKeyUserId, unavailableUserId] = await Promise.all([
+  const [userId, otherUserId, historyUserId, timeoutUserId, rateLimitUserId, liveUserId, invalidLiveKeyUserId, invalidKeyUserId, unavailableUserId, emptyUserId, blockedPromptUserId, blockedCandidateUserId, thoughtOnlyUserId, providerRateLimitUserId, providerQuotaUserId] = await Promise.all([
     createTestUser('primary'),
     createTestUser('other'),
     createTestUser('history'),
@@ -97,6 +141,12 @@ try {
     createTestUser('invalid-live-key'),
     createTestUser('invalid-key'),
     createTestUser('unavailable'),
+    createTestUser('empty-response'),
+    createTestUser('blocked-prompt'),
+    createTestUser('blocked-candidate'),
+    createTestUser('thought-only'),
+    createTestUser('provider-rate-limit'),
+    createTestUser('provider-quota'),
   ])
   const signFor = (id) => jwt.sign({ userId: id }, process.env.JWT_SECRET, { expiresIn: '5m' })
   const token = signFor(userId)
@@ -108,6 +158,12 @@ try {
   const invalidLiveKeyToken = signFor(invalidLiveKeyUserId)
   const invalidKeyToken = signFor(invalidKeyUserId)
   const unavailableToken = signFor(unavailableUserId)
+  const emptyToken = signFor(emptyUserId)
+  const blockedPromptToken = signFor(blockedPromptUserId)
+  const blockedCandidateToken = signFor(blockedCandidateUserId)
+  const thoughtOnlyToken = signFor(thoughtOnlyUserId)
+  const providerRateLimitToken = signFor(providerRateLimitUserId)
+  const providerQuotaToken = signFor(providerQuotaUserId)
 
   appServer = app.listen(0, '127.0.0.1')
   await new Promise((resolve) => appServer.once('listening', resolve))
@@ -233,6 +289,44 @@ try {
     assert.equal(latestProviderBody.contents[1]?.role, messages[1]?.role === 'assistant' ? 'model' : undefined)
   }
 
+  providerMode = 'empty_response'
+  const emptyProviderResponse = await request('/chat', {
+    authToken: emptyToken,
+    body: { messages: [{ role: 'user', content: 'Explain SELECT.' }] },
+  })
+  assert.equal(emptyProviderResponse.status, 503)
+  assert.equal(emptyProviderResponse.data.code, 'AI_PROVIDER_EMPTY_RESPONSE')
+  assert.match(emptyProviderResponse.data.message, /no answer text/i)
+
+  providerMode = 'blocked_prompt'
+  const blockedPrompt = await request('/chat', {
+    authToken: blockedPromptToken,
+    body: { messages: [{ role: 'user', content: 'Explain SELECT.' }] },
+  })
+  assert.equal(blockedPrompt.status, 422)
+  assert.equal(blockedPrompt.data.code, 'AI_PROVIDER_RESPONSE_BLOCKED')
+  assert.match(blockedPrompt.data.message, /rephrasing it as a SQL learning question/i)
+  assert.equal(JSON.stringify(blockedPrompt.data).includes('SAFETY'), false)
+
+  providerMode = 'blocked_candidate'
+  const blockedCandidate = await request('/chat', {
+    authToken: blockedCandidateToken,
+    body: { messages: [{ role: 'user', content: 'Explain SELECT.' }] },
+  })
+  assert.equal(blockedCandidate.status, 422)
+  assert.equal(blockedCandidate.data.code, 'AI_PROVIDER_RESPONSE_BLOCKED')
+
+  providerMode = 'thought_only'
+  const thoughtOnly = await request('/chat', {
+    authToken: thoughtOnlyToken,
+    body: { messages: [{ role: 'user', content: 'Explain SELECT.' }] },
+  })
+  assert.equal(thoughtOnly.status, 503)
+  assert.equal(thoughtOnly.data.code, 'AI_PROVIDER_EMPTY_RESPONSE')
+  assert.equal(JSON.stringify(thoughtOnly.data).includes('private reasoning text'), false)
+
+  providerMode = 'normal'
+
   providerText = 'A SELECT query can read the requested columns from a table.'
   const firstTurn = await request('/chat', {
     authToken: historyToken,
@@ -305,6 +399,26 @@ try {
   assert.equal(unavailable.status, 503)
   assert.equal(unavailable.data.code, 'AI_PROVIDER_UNAVAILABLE')
   assert.equal(JSON.stringify(unavailable.data).includes('private provider response'), false)
+
+  providerMode = 'rate_limited'
+  const providerRateLimit = await request('/chat', {
+    authToken: providerRateLimitToken,
+    body: { messages: [{ role: 'user', content: 'Explain JOIN.' }] },
+  })
+  assert.equal(providerRateLimit.status, 503)
+  assert.equal(providerRateLimit.data.code, 'AI_PROVIDER_BUSY')
+  assert.match(providerRateLimit.data.message, /busy right now/i)
+  assert.equal(JSON.stringify(providerRateLimit.data).includes('private provider rate-limit details'), false)
+
+  providerMode = 'quota_exceeded'
+  const providerQuota = await request('/chat', {
+    authToken: providerQuotaToken,
+    body: { messages: [{ role: 'user', content: 'Explain JOIN.' }] },
+  })
+  assert.equal(providerQuota.status, 503)
+  assert.equal(providerQuota.data.code, 'AI_PROVIDER_QUOTA_EXCEEDED')
+  assert.match(providerQuota.data.message, /current usage limit/i)
+  assert.equal(JSON.stringify(providerQuota.data).includes('generate_content_free_tier_requests'), false)
 
   providerMode = 'timeout'
   const timeout = await request('/chat', { authToken: timeoutToken, body: { messages: [{ role: 'user', content: 'Explain JOIN.' }] } })

@@ -5,6 +5,7 @@ import {
   registerUser,
   loginUser,
   getCurrentUser,
+  updateCurrentUser,
 } from '../controllers/authController.js';
 
 import { verifyToken } from '../middleware/authMiddleware.js';
@@ -17,5 +18,6 @@ router.post('/login', loginUser);
 
 // Protected route
 router.get('/me', verifyToken, getCurrentUser);
+router.patch('/me', verifyToken, updateCurrentUser);
 
 export default router;
