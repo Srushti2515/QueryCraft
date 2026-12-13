@@ -182,7 +182,15 @@ function MyProgress({ isDark = false }) {
         </div>
       ) : null}
 
-      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <StatCard
+          icon={<Code2 size={20} />}
+          title="Questions attempted"
+          value={loading ? '…' : summary?.totalQuestionsAttempted ?? '—'}
+          subtitle="Distinct questions with a submission"
+          accent="#477DA8"
+          theme={theme}
+        />
         <StatCard
           icon={<Code2 size={20} />}
           title="Questions solved"
@@ -193,17 +201,19 @@ function MyProgress({ isDark = false }) {
         />
         <StatCard
           icon={<Target size={20} />}
-          title="Accuracy"
+          title="Success rate"
           value={
             loading
               ? '…'
-              : summary?.accuracy == null
-                ? '—'
-                : `${summary.accuracy}%`
+              : summary
+                ? `${summary.accuracy ?? 0}%`
+                : '—'
           }
           subtitle={
             summary
-              ? `${summary.correctSubmissions} correct of ${summary.totalSubmissions} submissions`
+              ? summary.totalSubmissions === 0
+                ? 'No submissions yet'
+                : `${summary.correctSubmissions} successful of ${summary.totalSubmissions} submissions`
               : 'Based on recorded submissions'
           }
           accent="#D6A65D"
@@ -313,6 +323,13 @@ function MyProgress({ isDark = false }) {
         ) : null}
       </section>
 
+      <RecentActivity
+        items={progress?.recentActivity ?? []}
+        loading={loading}
+        error={error}
+        theme={theme}
+      />
+
       <section className="grid gap-4 xl:grid-cols-2">
         <CourseProgress
           courses={progress?.courses ?? []}
@@ -368,6 +385,59 @@ function MyProgress({ isDark = false }) {
         theme={theme}
       />
     </div>
+  )
+}
+
+function RecentActivity({ items, loading, error, theme }) {
+  return (
+    <section className={`rounded-2xl border p-5 sm:p-6 ${theme.card}`}>
+      <div className="flex items-center gap-2">
+        <Activity size={20} className="text-[#2F7D78]" />
+        <h2 className="text-lg font-semibold">Recent learning activity</h2>
+      </div>
+      <p className={`mt-1 text-sm ${theme.muted}`}>
+        Recent submissions, course events, achievements, and completed learning activities.
+      </p>
+      {loading ? (
+        <p className={`mt-5 text-sm ${theme.muted}`} role="status">Loading recent activity…</p>
+      ) : error ? (
+        <p className={`mt-5 text-sm ${theme.muted}`}>Recent activity is unavailable while progress data cannot be loaded.</p>
+      ) : items.length ? (
+        <ol className="mt-5 divide-y divide-slate-200/70 dark:divide-slate-700/70">
+          {items.map((item, index) => (
+            <li
+              key={`${item.type}-${item.happenedAt}-${item.title}-${index}`}
+              className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex min-w-0 items-start gap-3">
+                <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${theme.secondary}`}>
+                  {item.status === 'Solved' || item.status === 'Completed' || item.status === 'Earned'
+                    ? <CheckCircle2 size={16} className="text-[#2F7D78]" />
+                    : <Activity size={16} className="text-[#477DA8]" />}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold">{item.title}</p>
+                  <p className={`mt-0.5 text-xs ${theme.muted}`}>{item.description}</p>
+                </div>
+              </div>
+              <div className={`flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 pl-11 text-xs ${theme.muted} sm:pl-0 sm:text-right`}>
+                <span className={item.status === 'Solved' || item.status === 'Completed' || item.status === 'Earned' ? 'font-semibold text-[#2F7D78]' : ''}>
+                  {item.status}
+                </span>
+                {Number(item.points) > 0 && <span>+{item.points} points</span>}
+                <time dateTime={item.happenedAt}>
+                  {formatDate(item.happenedAt, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}
+                </time>
+              </div>
+            </li>
+          ))}
+        </ol>
+      ) : (
+        <p className={`mt-5 rounded-xl p-4 text-sm ${theme.secondary} ${theme.muted}`}>
+          No learning activity yet. Submit a practice answer or join a course to see your activity here.
+        </p>
+      )}
+    </section>
   )
 }
 

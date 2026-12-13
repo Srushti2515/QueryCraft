@@ -12,6 +12,7 @@ export const getDashboardProgress = async (req, res) => {
       performanceResult,
       achievementsResult,
       milestonesResult,
+      recentActivityResult,
     ] = await Promise.all([
       pool.query(
         `SELECT COUNT(DISTINCT question_id)::INTEGER AS total_questions_attempted,
@@ -181,6 +182,76 @@ export const getDashboardProgress = async (req, res) => {
          LIMIT 20`,
         [userId]
       ),
+      pool.query(
+        `SELECT type, title, description, status, points,
+                happened_at AS "happenedAt"
+         FROM (
+           SELECT 'submission'::TEXT AS type,
+                  q.title,
+                  CASE WHEN s.is_correct = TRUE
+                       THEN 'Passed all required test cases'
+                       ELSE 'Submission did not pass all test cases'
+                  END AS description,
+                  CASE WHEN s.is_correct = TRUE THEN 'Solved' ELSE 'Attempted' END AS status,
+                  s.score::INTEGER AS points,
+                  s.submitted_at AS happened_at,
+                  s.id AS event_id
+           FROM submissions s
+           JOIN questions q ON q.id = s.question_id
+           WHERE s.user_id = $1
+           UNION ALL
+           SELECT 'course'::TEXT AS type,
+                  c.title,
+                  'Joined course'::TEXT AS description,
+                  'In progress'::TEXT AS status,
+                  0::INTEGER AS points,
+                  e.enrolled_at AS happened_at,
+                  e.id AS event_id
+           FROM course_enrollments e
+           JOIN courses c ON c.id = e.course_id
+           WHERE e.user_id = $1
+           UNION ALL
+           SELECT 'course'::TEXT AS type,
+                  c.title,
+                  'Completed course'::TEXT AS description,
+                  'Completed'::TEXT AS status,
+                  0::INTEGER AS points,
+                  e.completed_at AS happened_at,
+                  e.id AS event_id
+           FROM course_enrollments e
+           JOIN courses c ON c.id = e.course_id
+           WHERE e.user_id = $1 AND e.completed_at IS NOT NULL
+           UNION ALL
+           SELECT 'achievement'::TEXT AS type,
+                  a.title,
+                  'Achievement unlocked'::TEXT AS description,
+                  'Earned'::TEXT AS status,
+                  0::INTEGER AS points,
+                  ua.unlocked_at AS happened_at,
+                  ua.id AS event_id
+           FROM user_achievements ua
+           JOIN achievements a ON a.id = ua.achievement_id
+           WHERE ua.user_id = $1
+           UNION ALL
+           SELECT 'learning'::TEXT AS type,
+                  CASE la.activity_type
+                    WHEN 'lesson_completed' THEN 'Lesson completed'
+                    WHEN 'challenge_completed' THEN 'Challenge completed'
+                    WHEN 'quiz_completed' THEN 'Quiz completed'
+                  END AS title,
+                  'Learning activity recorded'::TEXT AS description,
+                  'Completed'::TEXT AS status,
+                  0::INTEGER AS points,
+                  la.created_at AS happened_at,
+                  la.id AS event_id
+           FROM learning_activity la
+           WHERE la.user_id = $1
+             AND la.activity_type IN ('lesson_completed', 'challenge_completed', 'quiz_completed')
+         ) recent_activity
+         ORDER BY happened_at DESC, event_id DESC
+         LIMIT 10`,
+        [userId]
+      ),
     ])
 
     return res.status(200).json({
@@ -212,6 +283,7 @@ export const getDashboardProgress = async (req, res) => {
         ),
         achievements: achievementsResult.rows,
         milestones: milestonesResult.rows,
+        recentActivity: recentActivityResult.rows,
       },
     })
   } catch (error) {

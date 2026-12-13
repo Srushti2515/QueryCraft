@@ -288,6 +288,7 @@ try {
       [0, 0, 0, 0, 0, 0],
       'A new account should have meaningful zero dashboard statistics.'
     );
+    assert.deepEqual(progress.recentActivity, [], 'A new account should have no recorded recent activity.');
   }
   assert.equal(questionStatus(initialQuestions, 15), 'Not Attempted');
   assert.equal(questionStatus(initialReferenceQuestions, 15), 'Not Attempted');
@@ -595,6 +596,31 @@ try {
     [5, 4, 60],
     'Dashboard totals should match the authenticated user’s distinct question and awarded score records.'
   );
+  assert.equal(
+    userDashboardProgress.summary.accuracy,
+    Math.round((stored.rows[0].correct / stored.rows[0].attempts) * 1000) / 10,
+    'The displayed success rate should use the existing successful-submissions / total-submissions calculation.'
+  );
+  const latestStoredSubmissions = await pool.query(
+    `SELECT q.title, s.is_correct, s.score
+     FROM submissions s
+     JOIN questions q ON q.id = s.question_id
+     WHERE s.user_id = $1
+     ORDER BY s.submitted_at DESC, s.id DESC
+     LIMIT 10`,
+    [userId]
+  );
+  assert.deepEqual(
+    userDashboardProgress.recentActivity.map((item) => [item.title, item.status, item.points]),
+    latestStoredSubmissions.rows.map((item) => [
+      item.title,
+      item.is_correct ? 'Solved' : 'Attempted',
+      item.score,
+    ]),
+    'Recent progress activity should match this user’s latest successful and unsuccessful PostgreSQL submissions.'
+  );
+  assert.ok(userDashboardProgress.recentActivity.some((item) => item.status === 'Attempted'));
+  assert.ok(userDashboardProgress.recentActivity.some((item) => item.status === 'Solved'));
   assert.equal(userDashboardProgress.summary.currentStreak, 1, 'Submissions today should start a one-day streak.');
   assert.deepEqual(
     [
@@ -606,6 +632,11 @@ try {
     [0, 0, 0, 0],
     'One user’s practice statistics must not be visible to another user.'
   );
+  assert.deepEqual(otherUserDashboardProgress.recentActivity, [], 'Recent activity must remain private to each user.');
+
+  const refreshedProgress = await getDashboardProgress(baseUrl, refreshedToken);
+  assert.deepEqual(refreshedProgress.summary, userDashboardProgress.summary);
+  assert.deepEqual(refreshedProgress.recentActivity, userDashboardProgress.recentActivity);
 
   const questionAuditRows = [];
   for (const question of questionSeedRows) {
