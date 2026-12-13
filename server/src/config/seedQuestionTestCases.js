@@ -4,6 +4,7 @@ import {
   questionSeedRows,
   questionTestFixtures,
   orderedQuestionIds,
+  questionSchemaOverrides,
 } from './questionTestSeedData.js';
 
 const seed = async () => {
@@ -18,6 +19,7 @@ const seed = async () => {
         ADD COLUMN IF NOT EXISTS total_test_cases INTEGER NOT NULL DEFAULT 0
           CHECK (total_test_cases >= 0)
     `);
+    await client.query('ALTER TABLE questions ADD COLUMN IF NOT EXISTS requirements TEXT');
     await client.query(`
       CREATE TABLE IF NOT EXISTS question_test_fixtures (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -32,6 +34,8 @@ const seed = async () => {
         question_id BIGINT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
         fixture_id BIGINT NOT NULL REFERENCES question_test_fixtures(id) ON DELETE CASCADE,
         expected_query TEXT NOT NULL,
+        table_definitions JSONB,
+        is_public BOOLEAN NOT NULL DEFAULT FALSE,
         order_matters BOOLEAN NOT NULL DEFAULT FALSE,
         case_order INTEGER NOT NULL DEFAULT 1,
         UNIQUE (question_id, fixture_id),
@@ -39,41 +43,34 @@ const seed = async () => {
       )
     `);
     await client.query(`
+      ALTER TABLE question_test_cases
+        ADD COLUMN IF NOT EXISTS table_definitions JSONB,
+        ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE
+    `);
+    await client.query(`
       CREATE INDEX IF NOT EXISTS idx_question_test_cases_question_id
       ON question_test_cases(question_id, case_order)
     `);
 
     for (const question of questionSeedRows) {
-      const existingResult = await client.query(
-        `SELECT title, description, difficulty, topic, points, is_published
-         FROM questions WHERE id = $1`,
-        [question.id]
-      );
-      const existingQuestion = existingResult.rows[0];
-      if (
-        existingQuestion &&
-        (existingQuestion.title !== question.title ||
-          existingQuestion.description !== question.description ||
-          existingQuestion.difficulty !== question.difficulty ||
-          existingQuestion.topic !== question.topic ||
-          Number(existingQuestion.points) !== question.points ||
-          !existingQuestion.is_published)
-      ) {
-        const error = new Error(`Question ID ${question.id} already contains different question data.`);
-        error.code = 'QUESTION_ID_CONFLICT';
-        throw error;
-      }
-
       await client.query(
         `INSERT INTO questions (
-           id, title, description, difficulty, topic, points, is_published
+           id, title, description, requirements, difficulty, topic, points, is_published
          ) OVERRIDING SYSTEM VALUE
-         VALUES ($1, $2, $3, $4, $5, $6, TRUE)
-         ON CONFLICT (id) DO NOTHING`,
+         VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE)
+         ON CONFLICT (id) DO UPDATE SET
+           title = EXCLUDED.title,
+           description = EXCLUDED.description,
+           requirements = EXCLUDED.requirements,
+           difficulty = EXCLUDED.difficulty,
+           topic = EXCLUDED.topic,
+           points = EXCLUDED.points,
+           is_published = TRUE`,
         [
           question.id,
           question.title,
           question.description,
+          question.requirements,
           question.difficulty,
           question.topic,
           question.points,
@@ -100,16 +97,23 @@ const seed = async () => {
       for (const [fixtureIndex, fixture] of questionTestFixtures.entries()) {
         await client.query(
           `INSERT INTO question_test_cases (
-             question_id, fixture_id, expected_query, order_matters, case_order
-           ) VALUES ($1, $2, $3, $4, $5)
+             question_id, fixture_id, expected_query, table_definitions,
+             is_public, order_matters, case_order
+           ) VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7)
            ON CONFLICT (question_id, fixture_id) DO UPDATE SET
              expected_query = EXCLUDED.expected_query,
+             table_definitions = EXCLUDED.table_definitions,
+             is_public = EXCLUDED.is_public,
              order_matters = EXCLUDED.order_matters,
              case_order = EXCLUDED.case_order`,
           [
             question.id,
             fixtureIds.get(fixture.key),
             expectedQuery,
+            questionSchemaOverrides[question.id]
+              ? JSON.stringify(questionSchemaOverrides[question.id])
+              : null,
+            fixtureIndex === 0,
             orderedQuestionIds.has(question.id),
             fixtureIndex + 1,
           ]
@@ -125,7 +129,7 @@ const seed = async () => {
       )
     `);
     await client.query('COMMIT');
-    console.log(`Seeded ${questionSeedRows.length} practice questions and ${questionSeedRows.length * questionTestFixtures.length} private test cases.`);
+    console.log(`Seeded ${questionSeedRows.length} practice questions with ${questionSeedRows.length} public samples and ${questionSeedRows.length} private test cases.`);
   } catch (error) {
     if (client) await client.query('ROLLBACK').catch(() => {});
     console.error('Could not seed question test cases:', error.code || 'DatabaseError');

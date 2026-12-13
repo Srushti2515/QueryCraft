@@ -1,0 +1,166 @@
+.assistant-markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.assistant-markdown > :first-child {
+  margin-top: 0;
+}
+
+.assistant-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.assistant-md-paragraph {
+  margin: 0 0 0.8rem;
+  white-space: pre-wrap;
+}
+
+.assistant-md-heading {
+  margin: 1.15rem 0 0.45rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.assistant-md-h1 { font-size: 1.1rem; }
+.assistant-md-h2 { font-size: 1.05rem; }
+.assistant-md-h3 { font-size: 0.98rem; }
+.assistant-md-h4 { font-size: 0.94rem; }
+.assistant-md-h5,
+.assistant-md-h6 { font-size: 0.875rem; }
+
+.assistant-md-list {
+  display: grid;
+  gap: 0.3rem;
+  margin: 0.3rem 0 0.85rem;
+  padding-left: 1.35rem;
+}
+
+.assistant-md-ul { list-style: disc; }
+.assistant-md-ol { list-style: decimal; }
+.assistant-md-list-item { padding-left: 0.15rem; }
+.assistant-md-list-item > p { margin: 0.2rem 0; }
+.assistant-md-list .assistant-md-list { margin: 0.35rem 0 0.2rem; }
+
+.assistant-inline-code {
+  border-radius: 0.3rem;
+  padding: 0.08rem 0.32rem;
+  font-size: 0.9em;
+  white-space: break-spaces;
+}
+
+.assistant-markdown-light .assistant-inline-code {
+  background: #e8eef1;
+  color: #19324d;
+}
+
+.assistant-markdown-dark .assistant-inline-code {
+  background: #263b49;
+  color: #e8eef3;
+}
+
+.assistant-markdown .assistant-md-quote {
+  margin: 0.8rem 0;
+  border-left: 3px solid #36a6a0;
+  padding-left: 0.8rem;
+  opacity: 0.9;
+}
+
+.assistant-markdown .assistant-md-rule {
+  margin: 1rem 0;
+  border-color: #91a0ab55;
+}
+
+.assistant-code-scroll {
+  max-width: 100%;
+  margin: 0;
+  white-space: pre;
+  tab-size: 2;
+}
+
+.assistant-code-scroll code {
+  display: block;
+  min-width: max-content;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  white-space: pre;
+}
+
+.assistant-code-scroll .assistant-inline-code {
+  border-radius: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+}
+
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-keyword {
+  color: #cf222e;
+}
+
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-operator {
+  color: #953800;
+}
+
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-function {
+  color: #8250df;
+}
+
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-string {
+  color: #0a3069;
+}
+
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-identifier,
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-number {
+  color: #0550ae;
+}
+
+.assistant-markdown-light .assistant-code-scroll .assistant-sql-comment {
+  color: #6e7781;
+  font-style: italic;
+}
+
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-keyword {
+  color: #ff7b72;
+}
+
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-operator {
+  color: #ffa657;
+}
+
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-function {
+  color: #d2a8ff;
+}
+
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-string {
+  color: #a5d6ff;
+}
+
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-identifier,
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-number {
+  color: #79c0ff;
+}
+
+.assistant-markdown-dark .assistant-code-scroll .assistant-sql-comment {
+  color: #8b949e;
+  font-style: italic;
+}
+
+.assistant-table-scroll table {
+  min-width: 24rem;
+}
+
+.assistant-table-scroll th,
+.assistant-table-scroll td {
+  vertical-align: top;
+}
+
+.assistant-markdown-dark .assistant-table-scroll tbody tr:nth-child(even) {
+  background: #ffffff08;
+}
+
+.assistant-markdown-light .assistant-table-scroll tbody tr:nth-child(even) {
+  background: #f4f7f8;
+}

@@ -11,8 +11,27 @@ CREATE TABLE users (
     password_hash TEXT NOT NULL,
     profile_image TEXT,
     bio TEXT,
+    theme_preference VARCHAR(5) NOT NULL DEFAULT 'light'
+        CHECK (theme_preference IN ('light', 'dark')),
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 1a. AI ASSISTANT CONVERSATIONS
+CREATE TABLE assistant_conversations (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    title VARCHAR(120) NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE assistant_messages (
+    id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    conversation_id BIGINT NOT NULL REFERENCES assistant_conversations(id) ON DELETE CASCADE,
+    role VARCHAR(10) NOT NULL CHECK (role IN ('user', 'assistant')),
+    content TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
 -- 2. COURSES
@@ -23,6 +42,7 @@ CREATE TABLE courses (
     difficulty VARCHAR(20) NOT NULL
         CHECK (difficulty IN ('Beginner', 'Intermediate', 'Advanced')),
     estimated_hours NUMERIC(5,2) DEFAULT 0,
+    metadata JSONB NOT NULL DEFAULT '{}'::JSONB,
     is_published BOOLEAN DEFAULT FALSE,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
@@ -54,6 +74,7 @@ CREATE TABLE questions (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     title VARCHAR(200) NOT NULL,
     description TEXT NOT NULL,
+    requirements TEXT,
     difficulty VARCHAR(20) NOT NULL
         CHECK (difficulty IN ('Easy', 'Medium', 'Hard')),
     topic VARCHAR(100),
@@ -76,8 +97,8 @@ CREATE TABLE submissions (
     submitted_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
 
--- Private grading fixtures and reference queries. These records are only read
--- by the authenticated submission controller and are never returned to clients.
+-- Public samples and private grading fixtures. Only records marked public may
+-- be used by question detail and sample execution APIs; hidden outputs remain private.
 CREATE TABLE question_test_fixtures (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     fixture_key VARCHAR(80) NOT NULL UNIQUE,
@@ -90,6 +111,8 @@ CREATE TABLE question_test_cases (
     question_id BIGINT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
     fixture_id BIGINT NOT NULL REFERENCES question_test_fixtures(id) ON DELETE CASCADE,
     expected_query TEXT NOT NULL,
+    table_definitions JSONB,
+    is_public BOOLEAN NOT NULL DEFAULT FALSE,
     order_matters BOOLEAN NOT NULL DEFAULT FALSE,
     case_order INTEGER NOT NULL DEFAULT 1,
     UNIQUE (question_id, fixture_id),
@@ -156,3 +179,9 @@ ON learning_activity(user_id, activity_date);
 
 CREATE INDEX idx_user_achievements_user
 ON user_achievements(user_id);
+
+CREATE INDEX idx_assistant_conversations_user_updated
+ON assistant_conversations(user_id, updated_at DESC);
+
+CREATE INDEX idx_assistant_messages_conversation_order
+ON assistant_messages(conversation_id, created_at, id);

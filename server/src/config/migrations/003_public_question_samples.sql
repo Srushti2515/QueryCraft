@@ -1,0 +1,6 @@
+ALTER TABLE questions
+ADD COLUMN IF NOT EXISTS requirements TEXT;
+
+ALTER TABLE question_test_cases
+ADD COLUMN IF NOT EXISTS table_definitions JSONB,
+ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE;

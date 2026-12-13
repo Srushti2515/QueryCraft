@@ -1,5 +1,5 @@
 
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import Editor from '@monaco-editor/react'
 import {
   Play,
@@ -26,25 +26,6 @@ const sampleQueries = {
 
 const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
 
-const tables = [
-  {
-    name: 'students',
-    columns: ['id (INTEGER)', 'name (VARCHAR)', 'email (VARCHAR)', 'department (VARCHAR)', 'marks (INTEGER)'],
-  },
-  {
-    name: 'employees',
-    columns: ['id (INTEGER)', 'name (VARCHAR)', 'salary (NUMERIC)', 'department_id (INTEGER)'],
-  },
-  {
-    name: 'departments',
-    columns: ['id (INTEGER)', 'department_name (VARCHAR)'],
-  },
-  {
-    name: 'orders',
-    columns: ['id (INTEGER)', 'customer_id (INTEGER)', 'order_date (DATE)', 'total_amount (NUMERIC)'],
-  },
-]
-
 export default function SQLPlayground({
   isDark = true,
   question = null,
@@ -56,7 +37,11 @@ export default function SQLPlayground({
 }) {
   const [query, setQuery] = useState(sampleQueries['All Students'])
   const [selectedSample, setSelectedSample] = useState('All Students')
-  const [expandedTables, setExpandedTables] = useState(['students'])
+  const [expandedTables, setExpandedTables] = useState(['database:students'])
+  const [schemaData, setSchemaData] = useState(null)
+  const [schemaLoading, setSchemaLoading] = useState(true)
+  const [schemaError, setSchemaError] = useState('')
+  const [schemaReloadKey, setSchemaReloadKey] = useState(0)
   const [results, setResults] = useState([])
   const [columns, setColumns] = useState([])
   const [executionTimeMs, setExecutionTimeMs] = useState(null)
@@ -69,6 +54,49 @@ export default function SQLPlayground({
   const [submissionQuestionId, setSubmissionQuestionId] = useState(question?.id)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const submissionLock = useRef(false)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    const loadSchema = async () => {
+      setSchemaLoading(true)
+      setSchemaError('')
+      setSchemaData((current) => current ? { ...current, questionDataset: null } : current)
+      try {
+        const token = localStorage.getItem('querycraft_token')
+        if (!token) throw new Error('Please log in again to inspect database tables.')
+        const query = question?.id ? `?questionId=${encodeURIComponent(question.id)}` : ''
+        const response = await fetch(`${API_BASE}/sql/schema${query}`, {
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        })
+        const data = await response.json()
+        if (!response.ok || !data.success || !data.database) {
+          throw new Error(data.message || 'Unable to load database schema.')
+        }
+        if (active) {
+          setSchemaData(data)
+          const firstQuestionTable = data.questionDataset?.tables?.[0]
+          if (firstQuestionTable) {
+            setExpandedTables((current) => current.includes(`question:${firstQuestionTable.name}`)
+              ? current
+              : [...current, `question:${firstQuestionTable.name}`])
+          }
+        }
+      } catch (error) {
+        if (active && error.name !== 'AbortError') {
+          setSchemaError(error.message || 'Unable to load database schema.')
+        }
+      } finally {
+        if (active) setSchemaLoading(false)
+      }
+    }
+    loadSchema()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [question?.id, schemaReloadKey])
 
   const currentQuestionIndex = questions.findIndex(
   (item) => item.id === question?.id
@@ -185,6 +213,46 @@ const submitAnswer = async () => {
     )
   }
 
+  const renderSchemaTable = (table, group) => {
+    const tableKey = `${group}:${table.name}`
+    const expanded = expandedTables.includes(tableKey)
+    return (
+      <div key={tableKey}>
+        <button
+          onClick={() => toggleTable(tableKey)}
+          aria-expanded={expanded}
+          className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition ${isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}
+        >
+          {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+          <Table2 size={15} className="text-cyan-500" />
+          <span className="min-w-0 flex-1 truncate">{table.name}</span>
+          <span className={`text-[10px] ${muted}`}>{table.columns.length}</span>
+        </button>
+        {expanded && (
+          <div className={`ml-7 space-y-2 border-l py-2 pl-3 ${isDark ? 'border-slate-700' : 'border-slate-200'}`}>
+            {table.columns.map((column) => (
+              <div key={column.name} className="min-w-0 text-xs">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className={muted}>{column.name}</span>
+                  <span className={`text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>{column.dataType}</span>
+                  {column.isPrimaryKey && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-amber-600">PK</span>}
+                  {column.foreignKeys?.map((foreignKey) => (
+                    <span key={`${foreignKey.table}.${foreignKey.column}`} className="rounded bg-cyan-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-cyan-600">
+                      FK → {foreignKey.table}.{foreignKey.column}
+                    </span>
+                  ))}
+                </div>
+                <p className={`mt-0.5 text-[9px] ${isDark ? 'text-slate-600' : 'text-slate-400'}`}>
+                  {column.nullable ? 'Nullable' : 'Not null'}
+                </p>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    )
+  }
+
   const loadSample = (name) => {
     clearSubmissionFeedback()
     setSelectedSample(name)
@@ -230,7 +298,7 @@ const runQuery = async () => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify({ query }),
+      body: JSON.stringify({ query, ...(question?.id ? { questionId: question.id } : {}) }),
     })
 
     const data = await response.json()
@@ -370,26 +438,53 @@ const runQuery = async () => {
     </div>
     {question.requirements && (
       <div className="mt-4">
-        <h3 className="mb-2 text-sm font-semibold">Requirements</h3>
+        <h3 className="mb-2 text-sm font-semibold">Requirements &amp; Constraints</h3>
         <p className={`text-sm leading-7 ${muted}`}>{question.requirements}</p>
       </div>
     )}
-    {(question.sampleInput || question.sampleOutput) && (
-      <div className="mt-4 grid gap-3 sm:grid-cols-2">
-        {question.sampleInput && (
-          <div>
-            <h3 className="mb-2 text-sm font-semibold">Sample Input</h3>
-            <pre className={`overflow-x-auto rounded-lg p-3 text-xs ${inputBg}`}>{question.sampleInput}</pre>
+    <div className="mt-4 grid gap-4 xl:grid-cols-2">
+      <section className={`min-w-0 rounded-xl border p-4 ${panel}`}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold">Sample Input</h3>
+          {question.datasetReference?.label && <span className={`text-[10px] ${muted}`}>{question.datasetReference.label}</span>}
+        </div>
+        {question.sampleStatus !== 'available' || !question.sampleInput?.tables?.length ? (
+          <p className={`text-xs ${muted}`}>A verified sample input is not available yet.</p>
+        ) : (
+          <div className="space-y-4">
+            {question.sampleInput.tables.map((table) => (
+              <div key={table.name} className="min-w-0">
+                <div className="mb-2 flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-semibold">Table: {table.name}</span>
+                  <span className={`text-[10px] ${muted}`}>{table.rows.length} sample rows</span>
+                </div>
+                <div className="overflow-x-auto rounded-lg border border-inherit">
+                  <table className="min-w-full text-left text-xs">
+                    <thead className={inputBg}><tr>{table.columns.map((column) => <th key={column.name} className={`whitespace-nowrap px-3 py-2 font-semibold ${muted}`}>{column.name}<span className="ml-1 font-normal opacity-70">{column.dataType}</span></th>)}</tr></thead>
+                    <tbody>{table.rows.map((row, rowIndex) => <tr key={`${table.name}-${rowIndex}`} className={`border-t ${isDark ? 'border-slate-800' : 'border-slate-100'}`}>{table.columns.map((column) => <td key={column.name} className="whitespace-nowrap px-3 py-2">{row[column.name] === null || row[column.name] === undefined ? 'NULL' : String(row[column.name])}</td>)}</tr>)}</tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
           </div>
         )}
-        {question.sampleOutput && (
-          <div>
-            <h3 className="mb-2 text-sm font-semibold">Sample Output</h3>
-            <pre className={`overflow-x-auto rounded-lg p-3 text-xs ${inputBg}`}>{question.sampleOutput}</pre>
+      </section>
+
+      <section className={`min-w-0 rounded-xl border p-4 ${panel}`}>
+        <h3 className="mb-3 text-sm font-semibold">Expected Output</h3>
+        {question.sampleStatus !== 'available' || !question.sampleOutput ? (
+          <p className={`text-xs ${muted}`}>A verified expected output is not available yet.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border border-inherit">
+            <table className="min-w-full text-left text-xs">
+              <thead className={inputBg}><tr>{question.sampleOutput.columns.map((column) => <th key={column} className={`whitespace-nowrap px-3 py-2 font-semibold ${muted}`}>{column}</th>)}</tr></thead>
+              <tbody>{question.sampleOutput.rows.map((row, rowIndex) => <tr key={rowIndex} className={`border-t ${isDark ? 'border-slate-800' : 'border-slate-100'}`}>{question.sampleOutput.columns.map((column) => <td key={column} className="whitespace-nowrap px-3 py-2">{row[column] === null || row[column] === undefined ? 'NULL' : String(row[column])}</td>)}</tr>)}</tbody>
+            </table>
+            <div className={`border-t px-3 py-2 text-[10px] ${muted} ${isDark ? 'border-slate-700' : 'border-slate-200'}`}>{question.sampleOutput.rowCount} rows</div>
           </div>
         )}
-      </div>
-    )}
+      </section>
+    </div>
     <div className="mt-5 flex items-center justify-between">
   <button
     onClick={goToPreviousQuestion}
@@ -440,52 +535,67 @@ const runQuery = async () => {
               <Database size={17} className="text-cyan-500" />
               Database Explorer
             </h2>
-            <span className={`text-xs ${muted}`}>4 tables</span>
+            <span className={`text-xs ${muted}`}>{schemaData?.database?.tables?.length || 0} tables</span>
           </div>
 
           <div className={`mb-4 rounded-lg p-3 ${inputBg}`}>
-            <p className="text-sm font-medium">querycraft_db</p>
+            <p className="text-sm font-medium">{schemaData?.database?.label || 'Practice database'}</p>
+            <p className={`mt-1 text-[10px] ${muted}`}>Schema: {schemaData?.database?.schema || 'practice'}</p>
           </div>
 
-          <div className="space-y-2">
-            {tables.map((table) => {
-              const expanded = expandedTables.includes(table.name)
+          {schemaLoading && !schemaData && <p className={`py-3 text-xs ${muted}`} role="status">Loading database schema…</p>}
+          {schemaError && (
+            <div className={`mb-3 rounded-lg border border-rose-300/60 p-3 text-xs ${isDark ? 'bg-rose-950/30 text-rose-200' : 'bg-rose-50 text-rose-700'}`} role="alert">
+              <p>{schemaError}</p>
+              <button onClick={() => setSchemaReloadKey((key) => key + 1)} className="mt-2 font-semibold underline underline-offset-2">Try again</button>
+            </div>
+          )}
 
-              return (
-                <div key={table.name}>
-                  <button
-                    onClick={() => toggleTable(table.name)}
-                    className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition ${
-                      isDark ? 'hover:bg-slate-800' : 'hover:bg-slate-100'
-                    }`}
-                  >
-                    {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                    <Table2 size={15} className="text-cyan-500" />
-                    <span>{table.name}</span>
-                  </button>
-
-                  {expanded && (
-                    <div className={`ml-7 space-y-2 border-l pl-3 py-2 ${
-                      isDark ? 'border-slate-700' : 'border-slate-200'
-                    }`}>
-                      {table.columns.map((column) => (
-                        <p key={column} className={`text-xs ${muted}`}>
-                          {column}
-                        </p>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+          <div className="space-y-1">
+            <p className={`px-2 pb-1 text-[10px] font-bold uppercase tracking-wider ${muted}`}>Available practice tables</p>
+            {schemaData?.database?.tables?.length
+              ? schemaData.database.tables.map((table) => renderSchemaTable(table, 'database'))
+              : !schemaLoading && !schemaError && <p className={`px-2 py-2 text-xs ${muted}`}>No practice tables are available.</p>}
           </div>
+
+          {schemaData?.questionDataset && (
+            <section className={`mt-4 border-t pt-4 ${isDark ? 'border-slate-700' : 'border-slate-200'}`} aria-label="Selected question database context">
+              <p className={`mb-1 text-[10px] font-bold uppercase tracking-wider ${muted}`}>Selected question dataset</p>
+              <p className="mb-2 text-xs font-medium">{schemaData.questionDataset.title}</p>
+              <div className="space-y-1">
+                {schemaData.questionDataset.tables.length
+                  ? schemaData.questionDataset.tables.map((table) => renderSchemaTable(table, 'question'))
+                  : <p className={`py-2 text-xs ${muted}`}>No specific table name is listed in this question’s public details.</p>}
+              </div>
+              <p className={`mt-3 text-[10px] leading-4 ${muted}`}>
+                Question data is isolated from the practice database. These temporary tables declare no primary-key or foreign-key constraints.
+              </p>
+            </section>
+          )}
+
+          <section className={`mt-4 border-t pt-4 ${isDark ? 'border-slate-700' : 'border-slate-200'}`} aria-label="Practice database relationships">
+            <p className={`mb-2 text-[10px] font-bold uppercase tracking-wider ${muted}`}>Practice database relationships</p>
+            {schemaData?.database?.relationships?.length ? (
+              <div className="space-y-2">
+                {schemaData.database.relationships.map((relationship) => (
+                  <p key={`${relationship.fromTable}.${relationship.fromColumn}:${relationship.toTable}.${relationship.toColumn}`} className={`text-[10px] leading-4 ${muted}`}>
+                    <span className="font-semibold">{relationship.fromTable}.{relationship.fromColumn}</span>
+                    {' references '}
+                    <span className="font-semibold">{relationship.toTable}.{relationship.toColumn}</span>
+                  </p>
+                ))}
+              </div>
+            ) : (
+              <p className={`text-[10px] leading-4 ${muted}`}>No foreign-key constraints are declared in the available practice schema.</p>
+            )}
+          </section>
 
           <div className={`mt-6 rounded-xl border p-3 ${
             isDark ? 'border-slate-700 bg-slate-800/40' : 'border-slate-200 bg-slate-50'
           }`}>
-            <p className="text-xs font-semibold">Quick tip</p>
+            <p className="text-xs font-semibold">Schema keys</p>
             <p className={`mt-2 text-xs leading-5 ${muted}`}>
-              Select a sample query, explore the tables, and practice writing SQL statements.
+              PK identifies a row. FK references a primary key in another table. Exploring tables does not change your SQL editor.
             </p>
           </div>
         </aside>

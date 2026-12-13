@@ -5,6 +5,20 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>QueryCraft</title>
+    <script>
+      try {
+        const token = localStorage.getItem('querycraft_token')
+        const user = JSON.parse(localStorage.getItem('querycraft_user') || 'null')
+        const cachedUserTheme = token && user?.id
+          ? localStorage.getItem(`querycraft_theme_${user.id}`) || user.theme
+          : localStorage.getItem('querycraft_theme')
+        const theme = cachedUserTheme === 'dark' ? 'dark' : 'light'
+        document.documentElement.classList.toggle('dark', theme === 'dark')
+        document.documentElement.dataset.theme = theme
+      } catch {
+        document.documentElement.dataset.theme = 'light'
+      }
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,15 +1,16 @@
 import practicePool from '../config/practiceDb.js';
 
 const APPROVED_SCHEMA = 'practice';
-const APPROVED_TABLES = new Set([
+export const APPROVED_PRACTICE_TABLES = Object.freeze([
   'students',
   'employees',
   'departments',
   'orders',
 ]);
+const APPROVED_TABLES = new Set(APPROVED_PRACTICE_TABLES);
 const MAX_RESULT_ROWS = 500;
 const STATEMENT_TIMEOUT_MS = 5000;
-const FIXTURE_TABLE_DEFINITIONS = {
+export const FIXTURE_TABLE_DEFINITIONS = {
   students: [
     ['id', 'INTEGER'], ['name', 'TEXT'], ['email', 'TEXT'],
     ['department', 'TEXT'], ['marks', 'INTEGER'], ['city', 'TEXT'],
@@ -45,6 +46,79 @@ const FIXTURE_TABLE_DEFINITIONS = {
   ],
 };
 const MAX_FIXTURE_ROWS_PER_TABLE = 1000;
+
+export const resolveFixtureTableDefinitions = (overrides = null) => {
+  const resolved = Object.fromEntries(
+    Object.entries(FIXTURE_TABLE_DEFINITIONS).map(([tableName, columns]) => [
+      tableName,
+      columns.map(([columnName, dataType]) => [columnName, dataType]),
+    ])
+  );
+  if (overrides === null || overrides === undefined) return resolved;
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) {
+    throw createSafeQueryError('The question table schema is not available.', 503);
+  }
+
+  for (const [tableName, columns] of Object.entries(overrides)) {
+    const approvedColumns = FIXTURE_TABLE_DEFINITIONS[tableName];
+    if (!approvedColumns || !Array.isArray(columns) || columns.length === 0) {
+      throw createSafeQueryError('The question table schema is not available.', 503);
+    }
+    const seen = new Set();
+    for (const definition of columns) {
+      if (
+        !Array.isArray(definition)
+        || definition.length !== 2
+        || !approvedColumns.some(([columnName, dataType]) => (
+          columnName === definition[0] && dataType === definition[1]
+        ))
+        || seen.has(definition[0])
+      ) {
+        throw createSafeQueryError('The question table schema is not available.', 503);
+      }
+      seen.add(definition[0]);
+    }
+    resolved[tableName] = columns.map(([columnName, dataType]) => [columnName, dataType]);
+  }
+  return resolved;
+};
+
+export const getReferencedFixtureTableNames = (sql) => {
+  if (typeof sql !== 'string') return [];
+  const names = new Set();
+  const relationPattern = /\b(?:FROM|JOIN)\s+(?:[a-z_][\w$]*\.)?"?([a-z_][\w$]*)"?/gi;
+  for (const match of sql.matchAll(relationPattern)) {
+    const name = match[1].toLowerCase();
+    if (Object.hasOwn(FIXTURE_TABLE_DEFINITIONS, name)) names.add(name);
+  }
+  return [...names];
+};
+
+export const resultRowsAsObjects = (result) => ({
+  columns: result.columns,
+  rows: result.rows.map((row) => Object.fromEntries(
+    result.columns.map((column, index) => {
+      const value = row[index];
+      const dataTypeId = result.fields?.[index]?.dataTypeID;
+      if (value instanceof Date && dataTypeId === 1082) {
+        const year = value.getFullYear();
+        const month = String(value.getMonth() + 1).padStart(2, '0');
+        const day = String(value.getDate()).padStart(2, '0');
+        return [column, `${year}-${month}-${day}`];
+      }
+      if (value instanceof Date && dataTypeId === 1114) {
+        const year = value.getFullYear();
+        const month = String(value.getMonth() + 1).padStart(2, '0');
+        const day = String(value.getDate()).padStart(2, '0');
+        const hours = String(value.getHours()).padStart(2, '0');
+        const minutes = String(value.getMinutes()).padStart(2, '0');
+        const seconds = String(value.getSeconds()).padStart(2, '0');
+        return [column, `${year}-${month}-${day} ${hours}:${minutes}:${seconds}`];
+      }
+      return [column, value ?? null];
+    })
+  )),
+});
 
 const SAFE_FUNCTIONS = new Set([
   'abs', 'avg', 'array_agg', 'bool_and', 'bool_or', 'btrim', 'ceil',
@@ -556,24 +630,24 @@ export const executePracticeQuery = async (query) => {
 const limitedQuery = (safeQuery) =>
   `SELECT * FROM (${safeQuery}) AS querycraft_result LIMIT ${MAX_RESULT_ROWS + 1}`;
 
-const loadTemporaryFixture = async (client, fixtureData) => {
+const loadTemporaryFixture = async (client, fixtureData, tableDefinitions) => {
   if (!fixtureData || typeof fixtureData !== 'object' || Array.isArray(fixtureData)) {
     throw createSafeQueryError('The question test data is not available.', 503);
   }
 
   await client.query('BEGIN');
   try {
-    for (const [tableName, columns] of Object.entries(FIXTURE_TABLE_DEFINITIONS)) {
+    for (const [tableName, columns] of Object.entries(tableDefinitions)) {
       const definitions = columns.map(([name, type]) => `${name} ${type}`).join(', ');
       await client.query(
         `CREATE TEMP TABLE IF NOT EXISTS ${tableName} (${definitions}) ON COMMIT PRESERVE ROWS`
       );
     }
 
-    const tableNames = Object.keys(FIXTURE_TABLE_DEFINITIONS);
+    const tableNames = Object.keys(tableDefinitions);
     await client.query(`TRUNCATE TABLE ${tableNames.map((name) => `pg_temp.${name}`).join(', ')}`);
 
-    for (const [tableName, columns] of Object.entries(FIXTURE_TABLE_DEFINITIONS)) {
+    for (const [tableName, columns] of Object.entries(tableDefinitions)) {
       const rows = fixtureData[tableName];
       if (!Array.isArray(rows) || rows.length > MAX_FIXTURE_ROWS_PER_TABLE) {
         throw createSafeQueryError('The question test data is not available.', 503);
@@ -678,7 +752,12 @@ const explainAndRunReadOnly = async (client, query, allowFixtureTables, isStuden
   }
 };
 
-export const evaluateQuestionFixture = async (studentQuery, expectedQueries, fixtureData) => {
+export const evaluateQuestionFixture = async (
+  studentQuery,
+  expectedQueries,
+  fixtureData,
+  tableDefinitionOverrides = null
+) => {
   let safeStudentQuery;
   try {
     safeStudentQuery = tokenizeSingleStatement(studentQuery);
@@ -690,6 +769,12 @@ export const evaluateQuestionFixture = async (studentQuery, expectedQueries, fix
   let safeExpectedQueries;
   try {
     safeExpectedQueries = expectedQueries.map((query) => tokenizeSingleStatement(query));
+  } catch {
+    throw createSafeQueryError('Question test configuration could not be evaluated.', 503);
+  }
+  let tableDefinitions;
+  try {
+    tableDefinitions = resolveFixtureTableDefinitions(tableDefinitionOverrides);
   } catch {
     throw createSafeQueryError('Question test configuration could not be evaluated.', 503);
   }
@@ -712,7 +797,7 @@ export const evaluateQuestionFixture = async (studentQuery, expectedQueries, fix
       );
     }
 
-    await loadTemporaryFixture(client, fixtureData);
+    await loadTemporaryFixture(client, fixtureData, tableDefinitions);
     fixtureLoaded = true;
     await client.query('BEGIN TRANSACTION READ ONLY');
     readOnlyTransactionOpen = true;
@@ -772,3 +857,9 @@ export const evaluateQuestionFixture = async (studentQuery, expectedQueries, fix
     client.release(discardClient);
   }
 };
+
+export const executeQuestionFixtureQuery = async (
+  studentQuery,
+  fixtureData,
+  tableDefinitionOverrides = null
+) => evaluateQuestionFixture(studentQuery, [], fixtureData, tableDefinitionOverrides);

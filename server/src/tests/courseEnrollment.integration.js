@@ -1,0 +1,235 @@
+import assert from 'node:assert/strict';
+import bcrypt from 'bcrypt';
+import jwt from 'jsonwebtoken';
+import app from '../app.js';
+import pool from '../config/db.js';
+
+const emailSuffix = `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+let userIds = [];
+let server;
+
+const api = async (baseUrl, path, token, options = {}) => {
+  const response = await fetch(`${baseUrl}/api${path}`, {
+    ...options,
+    headers: {
+      ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...options.headers,
+    },
+  });
+  return { status: response.status, body: await response.json() };
+};
+
+try {
+  if (!process.env.JWT_SECRET) throw new Error('JWT_SECRET is required for this integration check.');
+
+  const testPassword = 'QueryCraftThemeTest123!';
+  const testPasswordHash = await bcrypt.hash(testPassword, 4);
+  const testUserEmail = `course-enrollment-${emailSuffix}@example.invalid`;
+  const otherUserEmail = `course-enrollment-other-${emailSuffix}@example.invalid`;
+  const userResult = await pool.query(
+    `INSERT INTO users (full_name, email, password_hash)
+     VALUES ('Course enrollment integration user', $1, $2)
+     RETURNING id`,
+    [testUserEmail, testPasswordHash]
+  );
+  userIds.push(userResult.rows[0].id);
+  const secondUserResult = await pool.query(
+    `INSERT INTO users (full_name, email, password_hash)
+     VALUES ('Course enrollment isolation user', $1, $2)
+     RETURNING id`,
+    [otherUserEmail, testPasswordHash]
+  );
+  userIds.push(secondUserResult.rows[0].id);
+
+  const [userId, otherUserId] = userIds;
+  const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const refreshedToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const otherToken = jwt.sign({ userId: otherUserId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+
+  server = app.listen(0, '127.0.0.1');
+  await new Promise((resolve, reject) => {
+    server.once('listening', resolve);
+    server.once('error', reject);
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const defaultPreferences = await api(baseUrl, '/preferences', token);
+  assert.equal(defaultPreferences.status, 200, defaultPreferences.body.message);
+  assert.equal(defaultPreferences.body.preferences.theme, 'light');
+  const darkPreference = await api(baseUrl, '/preferences/theme', token, {
+    method: 'PATCH',
+    body: JSON.stringify({ theme: 'dark' }),
+  });
+  assert.equal(darkPreference.status, 200, darkPreference.body.message);
+  assert.equal(darkPreference.body.preferences.theme, 'dark');
+  const loggedInAgain = await api(baseUrl, '/auth/login', null, {
+    method: 'POST',
+    body: JSON.stringify({ email: testUserEmail, password: testPassword }),
+  });
+  assert.equal(loggedInAgain.status, 200, loggedInAgain.body.message);
+  assert.equal(loggedInAgain.body.user.theme, 'dark', 'Login should return the saved theme from PostgreSQL.');
+  const refreshedPreferences = await api(baseUrl, '/preferences', loggedInAgain.body.token);
+  assert.equal(refreshedPreferences.body.preferences.theme, 'dark', 'Theme should persist for the same user session.');
+  const refreshedCurrentUser = await api(baseUrl, '/auth/me', loggedInAgain.body.token);
+  assert.equal(refreshedCurrentUser.body.user.theme, 'dark', 'Authentication restore should return the saved theme before the dashboard renders.');
+  const otherUserPreferences = await api(baseUrl, '/preferences', otherToken);
+  assert.equal(otherUserPreferences.body.preferences.theme, 'light', 'Theme preferences must be isolated by user.');
+  const invalidTheme = await api(baseUrl, '/preferences/theme', token, {
+    method: 'PATCH',
+    body: JSON.stringify({ theme: 'solarized' }),
+  });
+  assert.equal(invalidTheme.status, 400, 'Unsupported themes should be rejected.');
+
+  const unauthenticated = await api(baseUrl, '/courses');
+  assert.equal(unauthenticated.status, 401, 'Course catalog must require authentication.');
+
+  const catalog = await api(baseUrl, '/courses', token);
+  assert.equal(catalog.status, 200, catalog.body.message);
+  const expectedTitles = [
+    'SQL Fundamentals and Database Concepts',
+    'Relational Database Design and Normalization',
+    'SQL Queries: Filtering, Sorting and Data Retrieval',
+    'SQL Joins and Multi-Table Queries',
+    'SQL Aggregate Functions and Data Analysis',
+    'Advanced SQL: Subqueries, CTEs and Window Functions',
+    'Real-World SQL Projects: Student, Employee and E-commerce Databases',
+  ];
+  const expectedLessonCounts = new Map([
+    ['SQL Fundamentals and Database Concepts', 3],
+    ['Relational Database Design and Normalization', 3],
+    ['SQL Queries: Filtering, Sorting and Data Retrieval', 4],
+    ['SQL Joins and Multi-Table Queries', 4],
+    ['SQL Aggregate Functions and Data Analysis', 4],
+    ['Advanced SQL: Subqueries, CTEs and Window Functions', 4],
+    ['Real-World SQL Projects: Student, Employee and E-commerce Databases', 4],
+  ]);
+  assert.equal(catalog.body.courses.length, 7, 'The published catalog must contain exactly seven courses.');
+  assert.deepEqual(catalog.body.courses.map((item) => item.title).sort(), [...expectedTitles].sort());
+  const course = catalog.body.courses[0];
+  assert.ok(course.lessonCount > 0, 'Seeded course should include lesson content.');
+  assert.equal(course.isEnrolled, false);
+  assert.equal(Object.hasOwn(course.metadata, 'sampleTables'), false, 'The catalog must not expose complete course sample material.');
+  assert.ok(course.metadata?.topicsCovered?.length > 0);
+
+  const tutorials = await api(baseUrl, '/tutorials', token);
+  assert.equal(tutorials.status, 200, tutorials.body.message);
+  assert.ok(tutorials.body.tutorials.length >= 12);
+  assert.equal(new Set(tutorials.body.tutorials.map((tutorial) => tutorial.slug)).size, tutorials.body.tutorials.length, 'Tutorial navigation should not repeat the same topic.');
+  const tutorialBySlug = new Map(tutorials.body.tutorials.map((tutorial) => [tutorial.slug, tutorial]));
+  assert.equal(tutorialBySlug.get('introduction-to-sql')?.courseTitle, 'SQL Foundations');
+  assert.equal(tutorialBySlug.get('aggregate-functions')?.courseTitle, 'Querying and Analysis');
+  assert.equal(tutorialBySlug.get('sql-joins')?.courseTitle, 'Relational SQL');
+  for (const tutorial of tutorials.body.tutorials) {
+    assert.ok(tutorial.examples.length >= 2, `${tutorial.title} should include practical examples.`);
+    assert.ok(tutorial.commonMistakes.length > 0, `${tutorial.title} should include common mistakes.`);
+    assert.ok(tutorial.practiceExercises.length > 0, `${tutorial.title} should include exercises.`);
+  }
+
+  const detailBeforeJoin = await api(baseUrl, `/courses/${course.id}`, token);
+  assert.equal(detailBeforeJoin.status, 200, detailBeforeJoin.body.message);
+  assert.equal(detailBeforeJoin.body.course.isEnrolled, false);
+  assert.ok(detailBeforeJoin.body.course.lessons.length > 0);
+  assert.ok(detailBeforeJoin.body.course.metadata.shortIntroduction);
+  assert.equal(Object.hasOwn(detailBeforeJoin.body.course.metadata, 'sampleTables'), false);
+  for (const lesson of detailBeforeJoin.body.course.lessons) {
+    assert.equal(Object.hasOwn(lesson, 'examples'), false, 'Overview lessons must not return SQL examples.');
+    assert.equal(Object.hasOwn(lesson, 'explanation'), false, 'Overview lessons must not return full explanations.');
+    assert.equal(Object.hasOwn(lesson, 'syntax'), false, 'Overview lessons must not return full learning materials.');
+  }
+  const blockedLearningPage = await api(baseUrl, `/courses/${course.id}?mode=learn`, token);
+  assert.equal(blockedLearningPage.status, 403, 'Unenrolled users must not retrieve the complete lesson content.');
+
+  for (const listedCourse of catalog.body.courses) {
+    const overview = await api(baseUrl, `/courses/${listedCourse.id}`, token);
+    assert.equal(overview.status, 200, overview.body.message);
+    assert.equal(String(overview.body.course.id), String(listedCourse.id));
+    assert.equal(overview.body.course.lessons.length, expectedLessonCounts.get(listedCourse.title));
+  }
+
+  const invalidId = await api(baseUrl, '/courses/not-an-id/enroll', token, { method: 'POST', body: '{}' });
+  assert.equal(invalidId.status, 400);
+
+  for (const listedCourse of catalog.body.courses) {
+    const joined = await api(baseUrl, `/courses/${listedCourse.id}/enroll`, token, { method: 'POST', body: '{}' });
+    assert.ok(joined.status === 201 || joined.status === 200, joined.body.message);
+    assert.equal(joined.body.enrolled, true);
+    const learningPage = await api(baseUrl, `/courses/${listedCourse.id}?mode=learn`, token);
+    assert.equal(learningPage.status, 200, learningPage.body.message);
+    assert.equal(learningPage.body.course.isEnrolled, true);
+    assert.ok(learningPage.body.course.metadata.sampleTables.length > 0);
+    assert.ok(learningPage.body.course.lessons.every((lesson) => lesson.examples.length >= 2));
+    assert.ok(learningPage.body.course.lessons.every((lesson) => lesson.syntax));
+    assert.ok(learningPage.body.course.lessons.every((lesson) => lesson.commonMistakes.length > 0));
+    assert.ok(learningPage.body.course.lessons.every((lesson) => lesson.practiceExercises.length > 0));
+    assert.ok(learningPage.body.course.lessons.every((lesson) => lesson.realWorldUseCase));
+    assert.ok(learningPage.body.course.lessons.every((lesson) => lesson.examples.every((example) => example.output?.columns?.length && Array.isArray(example.output.rows))));
+  }
+
+  const duplicateJoin = await api(baseUrl, `/courses/${course.id}/enroll`, token, { method: 'POST', body: '{}' });
+  assert.equal(duplicateJoin.status, 200, duplicateJoin.body.message);
+  assert.equal(duplicateJoin.body.alreadyEnrolled, true);
+
+  const ownAfterRefresh = await api(baseUrl, '/courses/enrolled', refreshedToken);
+  assert.equal(ownAfterRefresh.status, 200, ownAfterRefresh.body.message);
+  assert.equal(ownAfterRefresh.body.courses.length, 7);
+  assert.equal(ownAfterRefresh.body.courses.filter((item) => String(item.id) === String(course.id)).length, 1);
+
+  await pool.query(
+    `UPDATE course_enrollments
+     SET completed_at = CURRENT_TIMESTAMP
+     WHERE user_id = $1 AND course_id = $2`,
+    [userId, course.id]
+  );
+  const ownDashboardProgress = await api(baseUrl, '/dashboard/progress', refreshedToken);
+  assert.equal(ownDashboardProgress.status, 200, ownDashboardProgress.body.message);
+  assert.deepEqual(
+    [
+      ownDashboardProgress.body.progress.summary.coursesEnrolled,
+      ownDashboardProgress.body.progress.summary.coursesCompleted,
+      ownDashboardProgress.body.progress.summary.overallLearningProgress,
+      ownDashboardProgress.body.progress.summary.currentStreak,
+    ],
+    [7, 1, 14.3, 1],
+    'Dashboard course progress should match this user’s persisted enrollments and completion records.'
+  );
+
+  const otherEnrollments = await api(baseUrl, '/courses/enrolled', otherToken);
+  assert.equal(otherEnrollments.status, 200, otherEnrollments.body.message);
+  assert.equal(otherEnrollments.body.courses.length, 0, 'A different user must not see the enrollment.');
+  const otherDashboardProgress = await api(baseUrl, '/dashboard/progress', otherToken);
+  assert.equal(otherDashboardProgress.status, 200, otherDashboardProgress.body.message);
+  assert.deepEqual(
+    [
+      otherDashboardProgress.body.progress.summary.coursesEnrolled,
+      otherDashboardProgress.body.progress.summary.coursesCompleted,
+      otherDashboardProgress.body.progress.summary.overallLearningProgress,
+      otherDashboardProgress.body.progress.summary.currentStreak,
+    ],
+    [0, 0, 0, 0],
+    'Dashboard course statistics must remain private to the enrolled user.'
+  );
+  const otherCatalog = await api(baseUrl, '/courses', otherToken);
+  assert.equal(otherCatalog.body.courses.find((item) => String(item.id) === String(course.id)).isEnrolled, false);
+  const otherCourseDetail = await api(baseUrl, `/courses/${course.id}`, otherToken);
+  assert.equal(otherCourseDetail.body.course.isEnrolled, false);
+  const otherLearningPage = await api(baseUrl, `/courses/${course.id}?mode=learn`, otherToken);
+  assert.equal(otherLearningPage.status, 403, 'A different user must not retrieve another user’s enrolled lessons.');
+
+  const persistedRows = await pool.query(
+    `SELECT COUNT(*)::INTEGER AS count
+     FROM course_enrollments
+     WHERE user_id = $1 AND course_id = $2`,
+    [userId, course.id]
+  );
+  assert.equal(persistedRows.rows[0].count, 1, 'Unique enrollment must persist once in PostgreSQL.');
+
+  console.log('Course and preferences integration checks passed: authenticated per-user theme persistence, course enrollment and completion progress, exact seven-course catalog, course content access, duplicate prevention, tutorial compatibility, and user isolation.');
+} catch (error) {
+  console.error('Course enrollment integration check failed:', error.code || error.message || 'Unexpected integration check error.');
+  process.exitCode = 1;
+} finally {
+  if (server) await new Promise((resolve) => server.close(resolve));
+  for (const userId of userIds) await pool.query('DELETE FROM users WHERE id = $1', [userId]).catch(() => {});
+  await pool.end();
+}

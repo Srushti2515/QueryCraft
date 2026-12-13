@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
+import { writeFile } from 'node:fs/promises';
 import jwt from 'jsonwebtoken';
 import app from '../app.js';
 import pool from '../config/db.js';
 import practicePool from '../config/practiceDb.js';
 import { questionReferenceQueries, questionSeedRows } from '../config/questionTestSeedData.js';
+import {
+  evaluateQuestionFixture,
+  getReferencedFixtureTableNames,
+  resultRowsAsObjects,
+  resolveFixtureTableDefinitions,
+} from '../services/sqlEvaluationService.js';
 
 const email = `sql-submission-check-${Date.now()}@example.invalid`;
 const referenceEmail = `${email.replace('@', '-reference@')}`;
@@ -42,6 +49,39 @@ const getQuestions = async (baseUrl, token) => {
   return result.questions;
 };
 
+const getQuestion = async (baseUrl, token, questionId) => {
+  const response = await fetch(`${baseUrl}/api/questions/${questionId}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, result.message);
+  assert.equal(result.success, true);
+  assert.ok(result.question);
+  return result.question;
+};
+
+const getDashboardProgress = async (baseUrl, token) => {
+  const response = await fetch(`${baseUrl}/api/dashboard/progress`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, result.message);
+  assert.equal(result.success, true);
+  assert.ok(result.progress?.summary, 'Dashboard progress summary should be returned.');
+  return result.progress;
+};
+
+const getPracticeSchema = async (baseUrl, token, questionId) => {
+  const response = await fetch(
+    `${baseUrl}/api/sql/schema${questionId ? `?questionId=${questionId}` : ''}`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  const result = await response.json();
+  assert.equal(response.status, 200, result.message);
+  assert.equal(result.success, true);
+  return result;
+};
+
 const questionStatus = (questions, questionId) => {
   const question = questions.find((item) => String(item.id) === String(questionId));
   assert.ok(question, `Question ${questionId} should be present in the practice list.`);
@@ -69,6 +109,33 @@ const runQuery = async (baseUrl, token, query) => {
   assert.equal(result.success, true);
   assert.equal(Number.isFinite(result.data.executionTimeMs), true);
   return result.data;
+};
+
+const runQuestionQuery = async (baseUrl, token, questionId, query) => {
+  const response = await fetch(`${baseUrl}/api/sql/run`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ questionId, query }),
+  });
+  const result = await response.json();
+  assert.equal(response.status, 200, result.message);
+  assert.equal(result.success, true);
+  return result.data;
+};
+
+const submitRaw = async (baseUrl, token, payload) => {
+  const response = await fetch(`${baseUrl}/api/sql/submit`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  return { status: response.status, body: await response.json() };
 };
 
 const runQueryFailure = async (baseUrl, token, query, expectedStatus, messagePattern) => {
@@ -114,6 +181,114 @@ try {
 
   const initialQuestions = await getQuestions(baseUrl, token);
   const initialReferenceQuestions = await getQuestions(baseUrl, referenceToken);
+  const schema = await getPracticeSchema(baseUrl, token, 15);
+  assert.deepEqual(
+    schema.database.tables.map((table) => table.name).sort(),
+    ['departments', 'employees', 'orders', 'students'],
+    'The explorer should show the approved tables in the real practice schema.'
+  );
+  for (const table of schema.database.tables) {
+    assert.ok(table.columns.length > 0, `${table.name} should include actual database columns.`);
+    for (const column of table.columns) {
+      assert.equal(typeof column.dataType, 'string');
+      assert.equal(typeof column.isPrimaryKey, 'boolean');
+      assert.equal(Array.isArray(column.foreignKeys), true);
+    }
+  }
+  const actualColumns = await practicePool.query(
+    `SELECT table_name, column_name,
+            CASE WHEN data_type = 'USER-DEFINED' THEN udt_name ELSE data_type END AS data_type,
+            is_nullable = 'YES' AS nullable
+     FROM information_schema.columns
+     WHERE table_schema = 'practice'
+       AND table_name = ANY($1::TEXT[])
+     ORDER BY table_name, ordinal_position`,
+    [['students', 'employees', 'departments', 'orders']]
+  );
+  const explorerColumns = schema.database.tables.flatMap((table) => table.columns.map((column) => ({
+    table_name: table.name,
+    column_name: column.name,
+    data_type: column.dataType,
+    nullable: column.nullable,
+  }))).sort((a, b) => `${a.table_name}.${a.column_name}`.localeCompare(`${b.table_name}.${b.column_name}`));
+  const orderedActualColumns = actualColumns.rows.sort((a, b) => `${a.table_name}.${a.column_name}`.localeCompare(`${b.table_name}.${b.column_name}`));
+  assert.deepEqual(explorerColumns, orderedActualColumns, 'The explorer columns and types should match PostgreSQL information_schema.');
+  const actualPrimaryKeys = await practicePool.query(
+    `SELECT key_column.table_name, key_column.column_name
+     FROM information_schema.table_constraints primary_constraint
+     JOIN information_schema.key_column_usage key_column
+       ON key_column.constraint_catalog = primary_constraint.constraint_catalog
+      AND key_column.constraint_schema = primary_constraint.constraint_schema
+      AND key_column.constraint_name = primary_constraint.constraint_name
+      AND key_column.table_schema = primary_constraint.table_schema
+      AND key_column.table_name = primary_constraint.table_name
+     WHERE primary_constraint.constraint_type = 'PRIMARY KEY'
+       AND key_column.table_schema = 'practice'
+       AND key_column.table_name = ANY($1::TEXT[])
+     ORDER BY key_column.table_name, key_column.column_name`,
+    [['students', 'employees', 'departments', 'orders']]
+  );
+  const explorerPrimaryKeys = schema.database.tables.flatMap((table) => table.columns
+    .filter((column) => column.isPrimaryKey)
+    .map((column) => `${table.name}.${column.name}`)).sort();
+  assert.deepEqual(
+    explorerPrimaryKeys,
+    actualPrimaryKeys.rows.map((column) => `${column.table_name}.${column.column_name}`).sort(),
+    'Primary-key labels should match PostgreSQL constraints.'
+  );
+  assert.ok(schema.questionDataset.tables.some((table) => table.name === 'customers'));
+  assert.equal(schema.questionDataset.constraintsDeclared, false);
+  assert.equal(/fixture_data|expected_query|fixture rows/i.test(JSON.stringify(schema)), false);
+  const schemaUnauthenticated = await fetch(`${baseUrl}/api/sql/schema`);
+  assert.equal(schemaUnauthenticated.status, 401);
+
+  const actualForeignKeys = await practicePool.query(
+    `SELECT source_table.relname AS from_table,
+            source_column.attname AS from_column,
+            target_table.relname AS to_table,
+            target_column.attname AS to_column
+     FROM pg_catalog.pg_constraint constraint_row
+     JOIN pg_catalog.pg_class source_table ON source_table.oid = constraint_row.conrelid
+     JOIN pg_catalog.pg_namespace source_schema ON source_schema.oid = source_table.relnamespace
+     JOIN pg_catalog.pg_class target_table ON target_table.oid = constraint_row.confrelid
+     JOIN pg_catalog.pg_namespace target_schema ON target_schema.oid = target_table.relnamespace
+     CROSS JOIN LATERAL unnest(constraint_row.conkey) WITH ORDINALITY source_key(attnum, key_order)
+     CROSS JOIN LATERAL unnest(constraint_row.confkey) WITH ORDINALITY target_key(attnum, key_order)
+     JOIN pg_catalog.pg_attribute source_column
+       ON source_column.attrelid = source_table.oid AND source_column.attnum = source_key.attnum
+     JOIN pg_catalog.pg_attribute target_column
+       ON target_column.attrelid = target_table.oid AND target_column.attnum = target_key.attnum
+     WHERE constraint_row.contype = 'f'
+       AND source_schema.nspname = 'practice' AND target_schema.nspname = 'practice'
+       AND source_table.relname = ANY($1::TEXT[]) AND target_table.relname = ANY($1::TEXT[])
+       AND source_key.key_order = target_key.key_order
+     ORDER BY from_table, from_column, to_table, to_column`,
+    [['students', 'employees', 'departments', 'orders']]
+  );
+  assert.deepEqual(
+    schema.database.relationships.map((item) => `${item.fromTable}.${item.fromColumn}->${item.toTable}.${item.toColumn}`).sort(),
+    actualForeignKeys.rows.map((item) => `${item.from_table}.${item.from_column}->${item.to_table}.${item.to_column}`).sort(),
+    'The explorer should display only real PostgreSQL foreign-key constraints.'
+  );
+  const employeeQuestionSchema = await getPracticeSchema(baseUrl, token, 17);
+  assert.ok(employeeQuestionSchema.questionDataset.tables.some((table) => table.name === 'employees'));
+  assert.equal(employeeQuestionSchema.questionDataset.tables.some((table) => table.name === 'customers'), false);
+  const initialDashboardProgress = await getDashboardProgress(baseUrl, token);
+  const initialReferenceDashboardProgress = await getDashboardProgress(baseUrl, referenceToken);
+  for (const progress of [initialDashboardProgress, initialReferenceDashboardProgress]) {
+    assert.deepEqual(
+      [
+        progress.summary.totalQuestionsAttempted,
+        progress.summary.totalQuestionsSolved,
+        progress.summary.totalPoints,
+        progress.summary.coursesEnrolled,
+        progress.summary.currentStreak,
+        progress.summary.overallLearningProgress,
+      ],
+      [0, 0, 0, 0, 0, 0],
+      'A new account should have meaningful zero dashboard statistics.'
+    );
+  }
   assert.equal(questionStatus(initialQuestions, 15), 'Not Attempted');
   assert.equal(questionStatus(initialReferenceQuestions, 15), 'Not Attempted');
   assert.deepEqual(progressCounts(initialQuestions), {
@@ -409,7 +584,101 @@ try {
     [15, 5, 60, 15, 1, 4, 4]
   );
 
+  const userDashboardProgress = await getDashboardProgress(baseUrl, refreshedToken);
+  const otherUserDashboardProgress = await getDashboardProgress(baseUrl, referenceToken);
+  assert.deepEqual(
+    [
+      userDashboardProgress.summary.totalQuestionsAttempted,
+      userDashboardProgress.summary.totalQuestionsSolved,
+      userDashboardProgress.summary.totalPoints,
+    ],
+    [5, 4, 60],
+    'Dashboard totals should match the authenticated user’s distinct question and awarded score records.'
+  );
+  assert.equal(userDashboardProgress.summary.currentStreak, 1, 'Submissions today should start a one-day streak.');
+  assert.deepEqual(
+    [
+      otherUserDashboardProgress.summary.totalQuestionsAttempted,
+      otherUserDashboardProgress.summary.totalQuestionsSolved,
+      otherUserDashboardProgress.summary.totalPoints,
+      otherUserDashboardProgress.summary.currentStreak,
+    ],
+    [0, 0, 0, 0],
+    'One user’s practice statistics must not be visible to another user.'
+  );
+
+  const questionAuditRows = [];
   for (const question of questionSeedRows) {
+    const questionDetail = await getQuestion(baseUrl, referenceToken, question.id);
+    assert.equal(questionDetail.title, question.title, `Question ${question.id} title should match the reviewed catalog.`);
+    assert.ok(questionDetail.description.length > questionDetail.title.length, `Question ${question.id} needs a complete description.`);
+    assert.ok(questionDetail.requirements, `Question ${question.id} needs requirements or constraints.`);
+    assert.ok(['Easy', 'Medium', 'Hard'].includes(questionDetail.difficulty));
+    assert.equal(questionDetail.topic, question.topic);
+    assert.equal(Number(questionDetail.points), question.points);
+    assert.equal(questionDetail.sampleStatus, 'available', `Question ${question.id} needs a verified public sample.`);
+    assert.ok(questionDetail.sampleInput?.tables?.length, `Question ${question.id} needs sample input tables.`);
+    assert.ok(questionDetail.sampleOutput?.columns?.length, `Question ${question.id} needs expected output columns.`);
+    assert.equal(/fixture_data|expected_query|expectedResults|hidden/i.test(JSON.stringify(questionDetail)), false);
+
+    const sampleCaseResult = await pool.query(
+      `SELECT tc.fixture_id AS dataset_id, tc.expected_query,
+              tc.table_definitions, fixture.fixture_key, fixture.fixture_data
+       FROM question_test_cases tc
+       JOIN question_test_fixtures fixture ON fixture.id = tc.fixture_id
+       WHERE tc.question_id = $1 AND tc.is_public = TRUE`,
+      [question.id]
+    );
+    assert.equal(sampleCaseResult.rowCount, 1, `Question ${question.id} should have exactly one visible sample case.`);
+    const sampleCase = sampleCaseResult.rows[0];
+    assert.equal(String(questionDetail.datasetReference.id), String(sampleCase.dataset_id));
+    const schema = resolveFixtureTableDefinitions(sampleCase.table_definitions);
+    const relevantTables = getReferencedFixtureTableNames(questionReferenceQueries[question.id]);
+    assert.deepEqual(questionDetail.sampleInput.tables.map((table) => table.name), relevantTables);
+    for (const table of questionDetail.sampleInput.tables) {
+      assert.deepEqual(
+        table.columns.map((column) => [column.name, column.dataType]),
+        schema[table.name],
+        `Question ${question.id} ${table.name} sample schema should match its configured dataset.`
+      );
+      assert.deepEqual(
+        table.rows,
+        sampleCase.fixture_data[table.name].map((row) => Object.fromEntries(
+          schema[table.name].map(([column]) => [column, row[column] ?? null])
+        )),
+        `Question ${question.id} ${table.name} sample records should come from its actual PostgreSQL fixture.`
+      );
+    }
+
+    const sampleEvaluation = await evaluateQuestionFixture(
+      sampleCase.expected_query,
+      [],
+      sampleCase.fixture_data,
+      sampleCase.table_definitions
+    );
+    const verifiedSampleOutputData = resultRowsAsObjects(sampleEvaluation.actualResult);
+    const verifiedSampleOutput = {
+      ...verifiedSampleOutputData,
+      rowCount: verifiedSampleOutputData.rows.length,
+    };
+    assert.deepEqual(
+      questionDetail.sampleOutput,
+      verifiedSampleOutput,
+      `Question ${question.id} expected sample output should match its reference query evaluated on its sample fixture.`
+    );
+
+    const runResult = await runQuestionQuery(
+      baseUrl,
+      referenceToken,
+      question.id,
+      questionReferenceQueries[question.id]
+    );
+    assert.deepEqual(
+      { columns: runResult.columns, rows: runResult.rows, rowCount: runResult.rowCount },
+      verifiedSampleOutput,
+      `Run Query for question ${question.id} should use the same public dataset as its displayed sample.`
+    );
+
     const referenceAnswer = await submit(
       baseUrl,
       referenceToken,
@@ -425,6 +694,14 @@ try {
       ['Passed', 2, 2, question.points],
       `Reference answer failed for question ${question.id}`
     );
+    questionAuditRows.push({
+      id: question.id,
+      title: question.title,
+      sampleInput: 'Verified',
+      expectedOutput: 'Verified',
+      dataset: `Verified · ${sampleCase.fixture_key} (${sampleCase.dataset_id})`,
+      evaluation: `Passed ${referenceAnswer.passedTestCases}/${referenceAnswer.totalTestCases}`,
+    });
   }
 
   const referenceAfterAllQuestions = await getQuestions(baseUrl, referenceToken);
@@ -442,9 +719,80 @@ try {
     remaining: questionSeedRows.length - 4,
   });
 
-  console.log('SQL Playground integration checks passed: valid queries, SQL errors, empty/multiple statements, write/DDL/schema/table rejection, timeout, connection failure, submission scoring, duplicate awards, ordering, unordered rows, numeric aggregates, and all 50 seeded reference answers.');
+  const auditReport = [
+    '# SQL Practice Question Audit',
+    '',
+    `Verified ${questionAuditRows.length} questions against their public sample fixtures, question-specific Run Query results, and both public/hidden submission cases.`,
+    '',
+    '| ID | Question title | Sample input | Expected output | Dataset | Evaluation |',
+    '| ---: | --- | --- | --- | --- | --- |',
+    ...questionAuditRows.map((row) => `| ${row.id} | ${row.title.replaceAll('|', '\\|')} | ${row.sampleInput} | ${row.expectedOutput} | ${row.dataset} | ${row.evaluation} |`),
+    '',
+  ].join('\n');
+  await writeFile(new URL('./question-audit-report.md', import.meta.url), auditReport, 'utf8');
+
+  const retrieveEmployee = await getQuestion(baseUrl, refreshedToken, 4);
+  assert.deepEqual(retrieveEmployee.sampleInput.tables.map((table) => [
+    table.name,
+    table.columns.map((column) => column.name),
+    table.rows.length,
+  ]), [['employees', ['id', 'name', 'salary', 'department_id'], 10]]);
+  const questionFourSchema = await getPracticeSchema(baseUrl, refreshedToken, 4);
+  assert.deepEqual(
+    questionFourSchema.questionDataset.tables[0].columns.map((column) => column.name),
+    ['id', 'name', 'salary', 'department_id'],
+    'Retrieve Employee Details should use the four-column question dataset rather than the generic six-column fixture schema.'
+  );
+  const starRun = await runQuestionQuery(baseUrl, refreshedToken, 4, 'SELECT * FROM employees;');
+  assert.deepEqual(starRun.columns, ['id', 'name', 'salary', 'department_id']);
+  assert.equal(starRun.rowCount, 10);
+  const starSubmission = await submit(baseUrl, refreshedToken, 4, 'SELECT * FROM employees;');
+  assert.deepEqual(
+    [starSubmission.status, starSubmission.passedTestCases, starSubmission.totalTestCases, starSubmission.pointsAwarded],
+    ['Passed', 2, 2, 10],
+    'SELECT * on Retrieve Employee Details should pass both cases and award its points once.'
+  );
+  const explicitQuery = await runQuestionQuery(
+    baseUrl,
+    refreshedToken,
+    4,
+    'SELECT id, name, salary, department_id FROM employees ORDER BY id;'
+  );
+  assert.deepEqual(explicitQuery.rows, retrieveEmployee.sampleOutput.rows);
+  const explicitSubmission = await submit(
+    baseUrl,
+    refreshedToken,
+    4,
+    'SELECT id, name, salary, department_id FROM employees ORDER BY id;'
+  );
+  assert.deepEqual(
+    [explicitSubmission.status, explicitSubmission.passedTestCases, explicitSubmission.totalTestCases, explicitSubmission.pointsAwarded, explicitSubmission.alreadySolved],
+    ['Passed', 2, 2, 0, true],
+    'The equivalent explicit-column query should pass without awarding duplicate points.'
+  );
+  const wrongEmployeeQuery = await submit(baseUrl, refreshedToken, 4, 'SELECT id, name FROM employees WHERE id = 1;');
+  assert.deepEqual([wrongEmployeeQuery.status, wrongEmployeeQuery.passedTestCases, wrongEmployeeQuery.totalTestCases, wrongEmployeeQuery.pointsAwarded], ['Failed', 0, 2, 0]);
+  const wrongEmployeeColumn = await submit(baseUrl, refreshedToken, 4, 'SELECT missing_column FROM employees;');
+  assert.deepEqual([wrongEmployeeColumn.status, wrongEmployeeColumn.passedTestCases, wrongEmployeeColumn.totalTestCases], ['Failed', 0, 2]);
+  assert.match(wrongEmployeeColumn.feedback, /column could not be found/i);
+  const emptyEmployeeQuery = await submitRaw(baseUrl, refreshedToken, { questionId: 4, query: '  ' });
+  assert.equal(emptyEmployeeQuery.status, 400);
+  assert.match(emptyEmployeeQuery.body.message, /enter a SQL query/i);
+  const invalidEmployeeQuery = await submit(baseUrl, refreshedToken, 4, 'SELECT * FORM employees;');
+  assert.deepEqual([invalidEmployeeQuery.status, invalidEmployeeQuery.passedTestCases, invalidEmployeeQuery.totalTestCases], ['Failed', 0, 2]);
+  assert.match(invalidEmployeeQuery.feedback, /syntax error/i);
+
+  const employeeSubmissions = await pool.query(
+    `SELECT COALESCE(SUM(score), 0)::INTEGER AS points,
+            COUNT(*) FILTER (WHERE is_correct)::INTEGER AS solved_submissions
+     FROM submissions WHERE user_id = $1 AND question_id = 4`,
+    [userId]
+  );
+  assert.deepEqual(employeeSubmissions.rows[0], { points: 10, solved_submissions: 2 });
+
+  console.log(`SQL Playground and dashboard progress integration checks passed: query restrictions, submission scoring, user-scoped progress, Retrieve Employee Details sample/schema/run/submit regression, duplicate point prevention, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
 } catch (error) {
-  console.error('SQL submission integration check failed:', error.code || error.message || 'Unexpected integration check error.');
+  console.error('SQL submission integration check failed:', error.stack || error.code || error.message || 'Unexpected integration check error.');
   process.exitCode = 1;
 } finally {
   if (server) await new Promise((resolve) => server.close(resolve));

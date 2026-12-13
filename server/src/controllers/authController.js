@@ -66,7 +66,7 @@ export const registerUser = async (req, res) => {
     const result = await pool.query(
       `INSERT INTO users (full_name, email, password_hash)
        VALUES ($1, $2, $3)
-       RETURNING id, full_name, email, created_at`,
+       RETURNING id, full_name, email, theme_preference, created_at`,
       [normalizedName, normalizedEmail, passwordHash]
     );
 
@@ -80,6 +80,7 @@ export const registerUser = async (req, res) => {
         id: user.id,
         fullName: user.full_name,
         email: user.email,
+        theme: user.theme_preference,
         createdAt: user.created_at,
       },
     });
@@ -120,7 +121,7 @@ export const loginUser = async (req, res) => {
 
     // 3. Find user in PostgreSQL
     const result = await pool.query(
-      `SELECT id, full_name, email, password_hash
+      `SELECT id, full_name, email, password_hash, theme_preference
        FROM users
        WHERE email = $1`,
       [normalizedEmail]
@@ -169,6 +170,7 @@ export const loginUser = async (req, res) => {
         id: user.id,
         fullName: user.full_name,
         email: user.email,
+        theme: user.theme_preference,
       },
     });
 
@@ -186,7 +188,7 @@ export const loginUser = async (req, res) => {
 export const getCurrentUser = async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT id, full_name, email, profile_image, bio, created_at
+      `SELECT id, full_name, email, profile_image, bio, theme_preference, created_at
        FROM users
        WHERE id = $1`,
       [req.userId]
@@ -210,6 +212,7 @@ export const getCurrentUser = async (req, res) => {
         email: user.email,
         profileImage: user.profile_image,
         bio: user.bio,
+        theme: user.theme_preference,
         createdAt: user.created_at,
       },
     });

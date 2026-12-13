@@ -1,12 +1,16 @@
 
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import SQLCourses from './course'
+import SQLTutorials from './SQLTutorials'
 import Profile from './Profile'
 import MyProgress from './MyProgress'
 import Achievements from './Achievements'
 import PracticeQuestions from './PracticeQuestions'
 import SQLPlayground from './SQLPlayground'
-import { useNavigate } from 'react-router-dom'
+import SQLAssistant from './SQLAssistant'
+import CourseDetails from './CourseDetails'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
+import { applyDocumentTheme, cacheSelectedTheme, readInitialTheme } from '../utils/themePreference'
 import {
   LayoutDashboard,
   BookOpen,
@@ -27,7 +31,6 @@ import {
   Moon,
   Menu,
   X,
-  Flame,
   TrendingUp,
   ListChecks,
   Bot,
@@ -79,95 +82,94 @@ const navigation = [
   },
 ]
 
-const activities = [
-  {
-    title: 'SELECT Statement Basics',
-    category: 'SQL Fundamentals',
-    time: 'Today',
-    status: 'Completed',
-  },
-  {
-    title: 'Filtering with WHERE',
-    category: 'SQL Practice',
-    time: 'Yesterday',
-    status: 'Completed',
-  },
-  {
-    title: 'Understanding JOINs',
-    category: 'SQL Fundamentals',
-    time: 'Yesterday',
-    status: 'In progress',
-  },
-  {
-    title: 'Aggregate Functions',
-    category: 'SQL Practice',
-    time: '2 days ago',
-    status: 'Completed',
-  },
-]
+const activities = []
 
-const weeklyActivity = [
-  { day: 'Mon', value: 35 },
-  { day: 'Tue', value: 58 },
-  { day: 'Wed', value: 42 },
-  { day: 'Thu', value: 78 },
-  { day: 'Fri', value: 55 },
-  { day: 'Sat', value: 10 },
-  { day: 'Sun', value: 30 },
-]
+const dashboardPageRoutes = {
+  Dashboard: '/dashboard',
+  'SQL Courses': '/dashboard/courses',
+  'SQL Tutorials': '/dashboard/tutorials',
+  'SQL Playground': '/dashboard/sql-playground',
+  'Practice Questions': '/dashboard/practice-questions',
+  'My Progress': '/dashboard/progress',
+  Achievements: '/dashboard/achievements',
+  'AI SQL Assistant': '/dashboard/assistant',
+  Profile: '/dashboard/profile',
+  Preferences: '/dashboard/preferences',
+}
 
-const courses = [
-  {
-    title: 'SQL Fundamentals',
-    chapter: 'Chapter 4 · Joins and Relationships',
-    progress: 68,
-    label: 'In progress',
-  },
-  {
-    title: 'Database Design',
-    chapter: 'Chapter 2 · Relational Models',
-    progress: 35,
-    label: 'Continue course',
-  },
-]
+const getDashboardPage = (pathname) => Object.entries(dashboardPageRoutes)
+  .find(([, path]) => path === pathname)?.[0] || 'Dashboard'
 
 function Dashboard() {
-  const [totalQuestionsSolved, setTotalQuestionsSolved] = useState(0)
+  const [dashboardStats, setDashboardStats] = useState({
+    totalQuestionsAttempted: 0,
+    totalQuestionsSolved: 0,
+    totalPoints: 0,
+    currentStreak: 0,
+    coursesEnrolled: 0,
+    coursesCompleted: 0,
+    overallLearningProgress: 0,
+  })
   const [statsLoading, setStatsLoading] = useState(true)
+  const [statsError, setStatsError] = useState('')
+  const [statsReloadKey, setStatsReloadKey] = useState(0)
+  const refreshDashboardStats = () => setStatsReloadKey((key) => key + 1)
 
   useEffect(() => {
+    const controller = new AbortController()
     const fetchDashboardStats = async () => {
+      setStatsLoading(true)
+      setStatsError('')
       try {
         const token = localStorage.getItem('querycraft_token')
+        if (!token) throw new Error('Please log in again to view your learning statistics.')
+        const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
 
         const response = await fetch(
-          `${import.meta.env.VITE_API_URL}/dashboard/stats`,
+          `${apiUrl}/dashboard/progress`,
           {
             method: 'GET',
             headers: {
               Authorization: `Bearer ${token}`,
             },
+            signal: controller.signal,
           }
         )
 
         const data = await response.json()
 
-        if (!response.ok) {
-          throw new Error(data.message || 'Failed to fetch dashboard stats')
+        if (!response.ok || !data.success || !data.progress?.summary) {
+          throw new Error(data.message || 'Unable to load your learning statistics.')
         }
 
-        setTotalQuestionsSolved(data.stats.totalQuestionsSolved)
+        const summary = data.progress.summary
+        setDashboardStats({
+          totalQuestionsAttempted: Number(summary.totalQuestionsAttempted) || 0,
+          totalQuestionsSolved: Number(summary.totalQuestionsSolved) || 0,
+          totalPoints: Number(summary.totalPoints) || 0,
+          currentStreak: Number(summary.currentStreak) || 0,
+          coursesEnrolled: Number(summary.coursesEnrolled) || 0,
+          coursesCompleted: Number(summary.coursesCompleted) || 0,
+          overallLearningProgress: Number(summary.overallLearningProgress) || 0,
+        })
       } catch (error) {
-        console.error('Dashboard stats error:', error.message)
+        if (error.name !== 'AbortError' && !controller.signal.aborted) {
+          setStatsError(error.message || 'Unable to load your learning statistics.')
+        }
       } finally {
-        setStatsLoading(false)
+        if (!controller.signal.aborted) setStatsLoading(false)
       }
     }
 
     fetchDashboardStats()
-  }, [])
+    return () => controller.abort()
+  }, [statsReloadKey])
 
   const navigate = useNavigate()
+  const location = useLocation()
+  const { courseId } = useParams()
+  const selectedQuestionId = new URLSearchParams(location.search).get('questionId')
+  const activePage = courseId ? 'SQL Courses' : getDashboardPage(location.pathname)
 
   const [user] = useState(() => {
     try {
@@ -180,46 +182,98 @@ function Dashboard() {
 
   // Your existing return (...) should remain inside Dashboard().
 
-  const [activePage, setActivePage] = useState('Dashboard')
   const [selectedQuestion, setSelectedQuestion] = useState(null)
   const [practiceQuestions, setPracticeQuestions] = useState([])
   const [questionDetailStatus, setQuestionDetailStatus] = useState('idle')
   const [questionDetailError, setQuestionDetailError] = useState('')
-  const questionRequest = useRef(null)
+  const [enrolledCourses, setEnrolledCourses] = useState([])
+  const [enrolledCoursesLoading, setEnrolledCoursesLoading] = useState(true)
+  const [enrolledCoursesError, setEnrolledCoursesError] = useState('')
+  const [enrollmentReloadKey, setEnrollmentReloadKey] = useState(0)
 
-  const openQuestion = async (question) => {
-    questionRequest.current?.abort()
-    const controller = new AbortController()
-    questionRequest.current = controller
-    setSelectedQuestion(question)
-    setQuestionDetailStatus('loading')
-    setQuestionDetailError('')
-    setActivePage('SQL Playground')
-
-    try {
-      const token = localStorage.getItem('querycraft_token')
-      if (!token) throw new Error('Please log in again to open this question.')
-
-      const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
-      const response = await fetch(`${apiUrl}/questions/${question.id}`, {
-        headers: { Authorization: `Bearer ${token}` },
-        signal: controller.signal,
-      })
-      const data = await response.json()
-      if (!response.ok || !data.success || !data.question) {
-        throw new Error(data.message || 'Unable to load this practice question.')
-      }
-
-      if (!controller.signal.aborted) {
-        setSelectedQuestion(data.question)
-        setQuestionDetailStatus('loaded')
-      }
-    } catch (error) {
-      if (error.name !== 'AbortError' && !controller.signal.aborted) {
-        setQuestionDetailStatus('error')
-        setQuestionDetailError(error.message || 'Unable to load this practice question.')
+  useEffect(() => {
+    let active = true
+    const loadEnrolledCourses = async () => {
+      setEnrolledCoursesLoading(true)
+      setEnrolledCoursesError('')
+      try {
+        const token = localStorage.getItem('querycraft_token')
+        if (!token) throw new Error('Please log in again to view joined courses.')
+        const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+        const response = await fetch(`${apiUrl}/courses/enrolled`, {
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        const data = await response.json()
+        if (!response.ok || !data.success || !Array.isArray(data.courses)) {
+          throw new Error(data.message || 'Unable to load joined courses.')
+        }
+        if (active) setEnrolledCourses(data.courses)
+      } catch (requestError) {
+        if (active) setEnrolledCoursesError(requestError.message || 'Unable to load joined courses.')
+      } finally {
+        if (active) setEnrolledCoursesLoading(false)
       }
     }
+    loadEnrolledCourses()
+    return () => { active = false }
+  }, [enrollmentReloadKey])
+
+  useEffect(() => {
+    if (activePage !== 'SQL Playground' || !selectedQuestionId) {
+      setSelectedQuestion(null)
+      setQuestionDetailStatus('idle')
+      setQuestionDetailError('')
+      return undefined
+    }
+
+    const controller = new AbortController()
+    setQuestionDetailStatus('loading')
+    setQuestionDetailError('')
+
+    const loadQuestion = async () => {
+      try {
+        const token = localStorage.getItem('querycraft_token')
+        if (!token) throw new Error('Please log in again to open this question.')
+
+        const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+        const headers = { Authorization: `Bearer ${token}` }
+        const [questionResponse, questionsResponse] = await Promise.all([
+          fetch(`${apiUrl}/questions/${encodeURIComponent(selectedQuestionId)}`, {
+            headers,
+            signal: controller.signal,
+          }),
+          fetch(`${apiUrl}/questions`, { headers, signal: controller.signal }),
+        ])
+        const [questionData, questionsData] = await Promise.all([
+          questionResponse.json(),
+          questionsResponse.json(),
+        ])
+        if (!questionResponse.ok || !questionData.success || !questionData.question) {
+          throw new Error(questionData.message || 'Unable to load this practice question.')
+        }
+        if (!questionsResponse.ok || !questionsData.success || !Array.isArray(questionsData.questions)) {
+          throw new Error(questionsData.message || 'Unable to load the practice question list.')
+        }
+
+        if (!controller.signal.aborted) {
+          setSelectedQuestion(questionData.question)
+          setPracticeQuestions(questionsData.questions)
+          setQuestionDetailStatus('loaded')
+        }
+      } catch (error) {
+        if (error.name !== 'AbortError' && !controller.signal.aborted) {
+          setQuestionDetailStatus('error')
+          setQuestionDetailError(error.message || 'Unable to load this practice question.')
+        }
+      }
+    }
+
+    loadQuestion()
+    return () => controller.abort()
+  }, [activePage, selectedQuestionId])
+
+  const openQuestion = (question) => {
+    navigate(`/dashboard/sql-playground?questionId=${encodeURIComponent(question.id)}`)
   }
 
   const updateQuestionStatus = ({ questionId, attempted, solved }) => {
@@ -232,8 +286,20 @@ function Dashboard() {
     setSelectedQuestion((item) => item && matchesQuestion(item)
       ? { ...item, attempted, solved }
       : item)
+    refreshDashboardStats()
   }
-  const [isDark, setIsDark] = useState(false)
+  const activeNavigationPage = courseId ? 'SQL Courses' : activePage
+
+  const refreshEnrolledCourses = () => {
+    setEnrollmentReloadKey((key) => key + 1)
+    refreshDashboardStats()
+  }
+  const exploreCourse = (id) => navigate(`/dashboard/courses/${id}`)
+  const backToCourses = () => {
+    navigate(dashboardPageRoutes['SQL Courses'])
+  }
+  const [isDark, setIsDark] = useState(() => readInitialTheme(user) === 'dark')
+  const [themeSaveError, setThemeSaveError] = useState('')
   const [mobileMenu, setMobileMenu] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [showNotifications, setShowNotifications] = useState(false)
@@ -286,9 +352,53 @@ function Dashboard() {
     )
   }, [searchQuery])
 
+  useEffect(() => {
+    applyDocumentTheme(isDark ? 'dark' : 'light')
+  }, [isDark])
+
+  useEffect(() => {
+    const knownPage = location.pathname === '/dashboard'
+      || location.pathname === '/dashboard/'
+      || location.pathname === '/dashboard/courses'
+      || Boolean(courseId)
+      || Object.values(dashboardPageRoutes).includes(location.pathname)
+    if (!knownPage) navigate('/dashboard', { replace: true })
+  }, [courseId, location.pathname, navigate])
+
   const navigateTo = (page) => {
-    setActivePage(page)
     setMobileMenu(false)
+    navigate(dashboardPageRoutes[page] || '/dashboard')
+  }
+
+  const toggleTheme = async () => {
+    const nextTheme = isDark ? 'light' : 'dark'
+    setThemeSaveError('')
+    setIsDark(nextTheme === 'dark')
+    cacheSelectedTheme(nextTheme, user)
+    const token = localStorage.getItem('querycraft_token')
+    if (!token) return
+
+    try {
+      const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+      const response = await fetch(`${apiUrl}/preferences/theme`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ theme: nextTheme }),
+      })
+      const data = await response.json()
+      if (!response.ok || !data.success || !['light', 'dark'].includes(data.preferences?.theme)) {
+        throw new Error(data.message || 'Unable to save your theme preference.')
+      }
+      cacheSelectedTheme(data.preferences.theme, user)
+      setIsDark(data.preferences.theme === 'dark')
+    } catch (error) {
+      setIsDark(isDark)
+      cacheSelectedTheme(isDark ? 'dark' : 'light', user)
+      setThemeSaveError(error.message || 'Unable to save your theme preference.')
+    }
   }
 
   return (
@@ -359,7 +469,7 @@ function Dashboard() {
                         flex w-full items-center gap-3 rounded-lg px-3 py-2.5
                         text-left text-[13px] font-medium transition-colors
                         ${
-                          activePage === name
+                          activeNavigationPage === name
                             ? theme.active
                             : `${theme.muted} ${theme.hover}`
                         }
@@ -368,7 +478,7 @@ function Dashboard() {
                       <Icon size={17} strokeWidth={1.8} />
                       <span>{name}</span>
 
-                      {activePage === name && (
+                      {activeNavigationPage === name && (
                         <span className="ml-auto h-1.5 w-1.5 rounded-full bg-[#36A6A0]" />
                       )}
                     </button>
@@ -455,10 +565,10 @@ function Dashboard() {
 
                 <div className="min-w-0">
                   <p className={`hidden text-xs sm:block ${theme.subtle}`}>
-                    Workspace / {activePage}
+                    Workspace / {activeNavigationPage}
                   </p>
                   <h2 className={`truncate text-lg font-semibold ${theme.text}`}>
-                    {activePage}
+                    {activeNavigationPage}
                   </h2>
                 </div>
               </div>
@@ -510,13 +620,19 @@ function Dashboard() {
 
                 {/* Theme switch */}
                 <button
-                  onClick={() => setIsDark(!isDark)}
+                  onClick={toggleTheme}
                   className={`rounded-lg border ${theme.border} p-2.5 ${theme.muted} ${theme.hover}`}
                   aria-label="Toggle light and dark mode"
+                  aria-pressed={isDark}
                   title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
                 >
                   {isDark ? <Sun size={18} /> : <Moon size={18} />}
                 </button>
+                {themeSaveError && (
+                  <span className="max-w-48 text-[10px] leading-4 text-rose-500" role="alert">
+                    {themeSaveError}
+                  </span>
+                )}
 
                 {/* Profile */}
                 <button
@@ -545,17 +661,34 @@ function Dashboard() {
           {/* Page content */}
           <div className="mx-auto max-w-[1500px] p-4 sm:p-6 lg:p-9">
 
-{activePage === 'Dashboard' ? (
+{courseId ? (
+  <CourseDetails
+    courseId={courseId}
+    theme={theme}
+    onBack={backToCourses}
+    onEnrollmentChanged={refreshEnrolledCourses}
+  />
+) : activePage === 'Dashboard' ? (
   <DashboardHome
-    user={user}  
+    user={user}
+    isDark={isDark}
     theme={theme}
     navigateTo={navigateTo}
     filteredActivities={filteredActivities}
-    totalQuestionsSolved={totalQuestionsSolved}
+    dashboardStats={dashboardStats}
     statsLoading={statsLoading}
+    statsError={statsError}
+    onRetryStats={refreshDashboardStats}
+    enrolledCourses={enrolledCourses}
+    enrolledCoursesLoading={enrolledCoursesLoading}
+    enrolledCoursesError={enrolledCoursesError}
+    onRetryEnrollments={refreshEnrolledCourses}
+    onOpenCourse={exploreCourse}
   />
 ) : activePage === 'SQL Courses' ? (
-  <SQLCourses theme={theme} navigateTo={navigateTo} />
+  <SQLCourses theme={theme} onExploreCourse={exploreCourse} />
+) : activePage === 'SQL Tutorials' ? (
+  <SQLTutorials theme={theme} navigateTo={navigateTo} />
 ) : activePage === 'Profile' ? (
   <Profile isDark={isDark} />
 ) : activePage === 'My Progress' ? (
@@ -578,6 +711,8 @@ function Dashboard() {
   questionDetailStatus={questionDetailStatus}
   questionDetailError={questionDetailError}
 />
+) : activePage === 'AI SQL Assistant' ? (
+  <SQLAssistant isDark={isDark} theme={theme} />
 ) : (
   <SectionPlaceholder
     page={activePage}
@@ -600,8 +735,7 @@ function Dashboard() {
 
 /* Dashboard home */
 
-function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuestionsSolved,statsLoading}) {
-  console.log('DashboardHome user:', user)
+function DashboardHome({ user, isDark, theme, navigateTo, filteredActivities, dashboardStats, statsLoading, statsError, onRetryStats, enrolledCourses = [], enrolledCoursesLoading, enrolledCoursesError, onRetryEnrollments, onOpenCourse }) {
   return (
     <>
       {/* Welcome banner */}
@@ -649,89 +783,66 @@ function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuesti
       </section>
 
       {/* Stats */}
-      <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {statsError && (
+        <div className={`mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-rose-300/60 px-4 py-3 text-xs ${isDark ? 'bg-rose-950/30 text-rose-200' : 'bg-rose-50 text-rose-700'}`} role="alert">
+          <span>{statsError}</span>
+          <button onClick={onRetryStats} className="font-semibold underline underline-offset-2">Try again</button>
+        </div>
+      )}
+      <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <StatCard
+          title="Questions Attempted"
+          value={statsLoading ? '…' : statsError ? '—' : dashboardStats.totalQuestionsAttempted}
+          subtitle="Unique practice questions"
+          icon={Code2}
+          theme={theme}
+          accent="#477BA3"
+        />
+
         <StatCard
           title="Problems Solved"
-          value={statsLoading ? '...' : totalQuestionsSolved}
-          subtitle="Practice questions"
+          value={statsLoading ? '…' : statsError ? '—' : dashboardStats.totalQuestionsSolved}
+          subtitle="Passed all required test cases"
           icon={Code2}
           theme={theme}
           accent="#2F8D85"
         />
 
         <StatCard
-          title="Learning Progress"
-          value="68%"
-          subtitle="Course completion"
+          title="Total Points"
+          value={statsLoading ? '…' : statsError ? '—' : dashboardStats.totalPoints}
+          subtitle="Earned from first-time solves"
+          icon={Trophy}
+          theme={theme}
+          accent="#D6A65D"
+        />
+
+        <StatCard
+          title="Current Streak"
+          value={statsLoading ? '…' : statsError ? '—' : `${dashboardStats.currentStreak} days`}
+          subtitle="Consecutive active days"
+          icon={TrendingUp}
+          theme={theme}
+          accent="#648B72"
+        />
+
+        <StatCard
+          title="Courses Joined"
+          value={statsLoading ? '…' : statsError ? '—' : dashboardStats.coursesEnrolled}
+          subtitle={statsLoading || statsError ? 'Saved to your account' : `${dashboardStats.coursesCompleted} completed`}
           icon={Target}
           theme={theme}
           accent="#477BA3"
         />
 
         <StatCard
-          title="Current Streak"
-          value="5 Days"
-          subtitle="Learning consistency"
-          icon={Flame}
-          theme={theme}
-          accent="#D6A65D"
-        />
-
-        <StatCard
-          title="Study Time"
-          value="12.5 hrs"
-          subtitle="Total learning time"
+          title="Overall Learning Progress"
+          value={statsLoading ? '…' : statsError ? '—' : `${dashboardStats.overallLearningProgress}%`}
+          subtitle={statsLoading || statsError ? 'Course completion' : `${dashboardStats.coursesCompleted} of ${dashboardStats.coursesEnrolled} courses completed`}
           icon={Clock3}
           theme={theme}
           accent="#648B72"
         />
-      </section>
-
-      {/* Learning progress */}
-      <section className="mb-7">
-
-        <div className={`rounded-xl border ${theme.surface} p-5 sm:p-6`}>
-          <div className="mb-6 flex items-center justify-between">
-            <div>
-              <h3 className={`text-sm font-bold ${theme.text}`}>
-                Learning Progress
-              </h3>
-              <p className={`mt-1 text-xs ${theme.muted}`}>
-                Track your course completion
-              </p>
-            </div>
-
-            <button
-              onClick={() => navigateTo('My Progress')}
-              className="flex items-center gap-1 text-xs font-semibold text-[#2F8D85]"
-            >
-              View details <ChevronRight size={15} />
-            </button>
-          </div>
-
-          <div className="mb-6 flex items-end justify-between">
-            <div>
-              <p className={`text-3xl font-bold ${theme.text}`}>68%</p>
-              <p className={`mt-1 text-xs ${theme.muted}`}>
-                Overall course progress
-              </p>
-            </div>
-            <span className="rounded-md bg-[#E5F2EF] px-2.5 py-1 text-[10px] font-semibold text-[#28776F]">
-              Learning in progress
-            </span>
-          </div>
-
-          <div className={`mb-7 h-2 overflow-hidden rounded-full ${theme.progressBg}`}>
-            <div className="h-full w-[68%] rounded-full bg-[#36A6A0]" />
-          </div>
-
-          <div className="space-y-5">
-            <ProgressItem title="SQL Fundamentals" progress={100} theme={theme} />
-            <ProgressItem title="Filtering & Sorting" progress={80} theme={theme} />
-            <ProgressItem title="Joins & Relationships" progress={45} theme={theme} />
-            <ProgressItem title="Subqueries" progress={20} theme={theme} />
-          </div>
-        </div>
       </section>
 
       {/* Weekly activity and courses */}
@@ -742,10 +853,10 @@ function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuesti
           <div className="mb-6 flex items-center justify-between">
             <div>
               <h3 className={`text-sm font-bold ${theme.text}`}>
-                Weekly Activity
+                Learning Activity
               </h3>
               <p className={`mt-1 text-xs ${theme.muted}`}>
-                Your learning activity this week
+                Recent course and practice activity
               </p>
             </div>
 
@@ -757,40 +868,10 @@ function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuesti
             </button>
           </div>
 
-          <div className="mb-3 flex items-end justify-between">
-            <div>
-              <p className={`text-2xl font-bold ${theme.text}`}>8.5 hrs</p>
-              <p className={`mt-1 text-[11px] ${theme.muted}`}>
-                Total study time · Demo data
-              </p>
-            </div>
-
-            <div className="flex items-center gap-1 text-xs font-semibold text-[#2F8D85]">
-              <TrendingUp size={15} />
-              Weekly overview
-            </div>
-          </div>
-
-          <div className="mt-6 flex h-36 items-end justify-between gap-3">
-            {weeklyActivity.map((item, index) => (
-              <div
-                key={`${item.day}-${index}`}
-                className="flex h-full flex-1 flex-col items-center justify-end gap-2"
-              >
-                <div className="flex h-full w-full items-end">
-                  <div
-                    title={`${item.value}% activity`}
-                    className={`w-full rounded-t-md transition-all duration-300 ${
-                      index === 5 ? 'bg-[#2F8D85]' : 'bg-[#B9D9D2]'
-                    }`}
-                    style={{ height: `${item.value}%` }}
-                  />
-                </div>
-                <span className={`text-[10px] ${theme.muted}`}>
-                  {item.day}
-                </span>
-              </div>
-            ))}
+          <div className={`flex min-h-36 items-center justify-center rounded-lg ${theme.surfaceAlt} p-5 text-center`}>
+            <p className={`max-w-sm text-xs leading-5 ${theme.muted}`}>
+              Activity history will appear here when course and practice activity tracking is available.
+            </p>
           </div>
         </div>
 
@@ -814,13 +895,26 @@ function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuesti
             </button>
           </div>
 
+          {enrolledCoursesLoading ? (
+            <p className={`py-5 text-center text-xs ${theme.muted}`} role="status">Loading your joined courses…</p>
+          ) : enrolledCoursesError ? (
+            <div className="py-5 text-center">
+              <p className="text-xs text-rose-500" role="alert">{enrolledCoursesError}</p>
+              <button onClick={onRetryEnrollments} className="mt-2 text-xs font-semibold text-[#2F8D85]">Try again</button>
+            </div>
+          ) : enrolledCourses.length === 0 ? (
+            <div className="py-5 text-center">
+              <p className={`text-xs ${theme.muted}`}>You have not joined a course yet.</p>
+              <button onClick={() => navigateTo('SQL Courses')} className="mt-2 text-xs font-semibold text-[#2F8D85]">Explore SQL courses</button>
+            </div>
+          ) : (
           <div className="space-y-4">
-            {courses.map((course) => (
+            {enrolledCourses.map((course) => (
               <div
-                key={course.title}
+                key={course.id}
                 className={`rounded-lg border ${theme.border} p-4`}
               >
-                <div className="flex items-start gap-3">
+                <button onClick={() => onOpenCourse(course.id)} className="flex w-full items-start gap-3 text-left">
                   <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#E5F2EF] text-[#286D68]">
                     <Database size={19} />
                   </div>
@@ -830,25 +924,15 @@ function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuesti
                       {course.title}
                     </h4>
                     <p className={`mt-1 text-[11px] ${theme.muted}`}>
-                      {course.chapter}
+                      {course.difficulty} · {course.lessonCount} lessons · {course.estimatedHours} hours
                     </p>
-
-                    <div className="mt-3 flex items-center justify-between">
-                      <div className={`h-1.5 flex-1 overflow-hidden rounded-full ${theme.progressBg}`}>
-                        <div
-                          className="h-full rounded-full bg-[#36A6A0]"
-                          style={{ width: `${course.progress}%` }}
-                        />
-                      </div>
-                      <span className={`ml-3 text-[10px] font-semibold ${theme.muted}`}>
-                        {course.progress}%
-                      </span>
-                    </div>
+                    <span className="mt-3 inline-flex items-center gap-1 text-[10px] font-semibold text-[#2F8D85]">Continue learning <ChevronRight size={12} /></span>
                   </div>
-                </div>
+                </button>
               </div>
             ))}
           </div>
+          )}
         </div>
       </section>
 
@@ -940,16 +1024,12 @@ function DashboardHome({ user, theme, navigateTo, filteredActivities,totalQuesti
             ))
           ) : (
             <p className={`py-6 text-center text-xs ${theme.muted}`}>
-              No activities match your search.
+              Recent activity is not available yet.
             </p>
           )}
         </div>
       </section>
 
-      {/* Demo data note */}
-      <p className={`mt-5 text-center text-[10px] ${theme.subtle}`}>
-        Dashboard figures and activity are sample data for the UI prototype.
-      </p>
     </>
   )
 }
@@ -987,29 +1067,6 @@ function StatCard({ title, value, subtitle, icon: Icon, theme, accent }) {
 }
 
 /* Progress item */
-
-function ProgressItem({ title, progress, theme }) {
-  return (
-    <div>
-      <div className="mb-2 flex items-center justify-between gap-3">
-        <span className={`text-xs font-medium ${theme.text}`}>
-          {title}
-        </span>
-
-        <span className={`text-[11px] ${theme.muted}`}>
-          {progress}%
-        </span>
-      </div>
-
-      <div className={`h-1.5 overflow-hidden rounded-full ${theme.progressBg}`}>
-        <div
-          className="h-full rounded-full bg-[#36A6A0] transition-all duration-500"
-          style={{ width: `${progress}%` }}
-        />
-      </div>
-    </div>
-  )
-}
 
 /* Placeholder for future navigation pages */
 

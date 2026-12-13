@@ -14,7 +14,8 @@ export const getDashboardProgress = async (req, res) => {
       milestonesResult,
     ] = await Promise.all([
       pool.query(
-        `SELECT COUNT(DISTINCT question_id) FILTER (WHERE is_correct = TRUE)::INTEGER AS total_questions_solved,
+        `SELECT COUNT(DISTINCT question_id)::INTEGER AS total_questions_attempted,
+                COUNT(DISTINCT question_id) FILTER (WHERE is_correct = TRUE)::INTEGER AS total_questions_solved,
                 COUNT(*)::INTEGER AS total_submissions,
                 COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct_submissions,
                 CASE
@@ -31,7 +32,10 @@ export const getDashboardProgress = async (req, res) => {
       ),
       pool.query(
         `SELECT COUNT(*) FILTER (WHERE completed_at IS NOT NULL)::INTEGER AS completed,
-                COUNT(*)::INTEGER AS enrolled
+                COUNT(*)::INTEGER AS enrolled,
+                CASE WHEN COUNT(*) = 0 THEN 0
+                     ELSE ROUND(100.0 * COUNT(*) FILTER (WHERE completed_at IS NOT NULL) / COUNT(*), 1)::FLOAT
+                END AS overall_learning_progress
          FROM course_enrollments
          WHERE user_id = $1`,
         [userId]
@@ -56,14 +60,17 @@ export const getDashboardProgress = async (req, res) => {
         [userId]
       ),
       pool.query(
-        `SELECT TO_CHAR(active_date, 'YYYY-MM-DD') AS date
-         FROM (
+        `WITH activity_dates AS (
            SELECT activity_date AS active_date
            FROM learning_activity
            WHERE user_id = $1
            UNION
            SELECT submitted_at::DATE AS active_date
            FROM submissions
+           WHERE user_id = $1
+           UNION
+           SELECT enrolled_at::DATE AS active_date
+           FROM course_enrollments
            WHERE user_id = $1
            UNION
            SELECT completed_at::DATE AS active_date
@@ -73,8 +80,33 @@ export const getDashboardProgress = async (req, res) => {
            SELECT unlocked_at::DATE AS active_date
            FROM user_achievements
            WHERE user_id = $1
-         ) activity_dates
-         ORDER BY active_date`,
+         ), latest AS (
+           SELECT MAX(active_date) AS last_active
+           FROM activity_dates
+           WHERE active_date <= CURRENT_DATE
+         ), ranked AS (
+           SELECT d.active_date,
+                  latest.last_active,
+                  ROW_NUMBER() OVER (ORDER BY d.active_date DESC) AS day_rank
+           FROM activity_dates d
+           CROSS JOIN latest
+           WHERE d.active_date <= CURRENT_DATE
+         ), streak AS (
+           SELECT CASE
+                    WHEN latest.last_active IS NULL OR latest.last_active < CURRENT_DATE - 1 THEN 0
+                    ELSE COUNT(*) FILTER (
+                      WHERE ranked.active_date = latest.last_active - (ranked.day_rank - 1)::INTEGER
+                    )::INTEGER
+                  END AS current_streak
+           FROM latest
+           LEFT JOIN ranked ON TRUE
+           GROUP BY latest.last_active
+         )
+         SELECT TO_CHAR(d.active_date, 'YYYY-MM-DD') AS date,
+                streak.current_streak
+         FROM activity_dates d
+         CROSS JOIN streak
+         ORDER BY d.active_date`,
         [userId]
       ),
       pool.query(
@@ -155,6 +187,8 @@ export const getDashboardProgress = async (req, res) => {
       success: true,
       progress: {
         summary: {
+          totalQuestionsAttempted:
+            summaryResult.rows[0].total_questions_attempted,
           totalQuestionsSolved:
             summaryResult.rows[0].total_questions_solved,
           totalSubmissions: summaryResult.rows[0].total_submissions,
@@ -163,6 +197,9 @@ export const getDashboardProgress = async (req, res) => {
           totalPoints: summaryResult.rows[0].total_points,
           coursesCompleted: courseResult.rows[0].completed,
           coursesEnrolled: courseResult.rows[0].enrolled,
+          overallLearningProgress:
+            courseResult.rows[0].overall_learning_progress,
+          currentStreak: activityDatesResult.rows[0]?.current_streak ?? 0,
         },
         courses: coursesResult.rows,
         activityByDate: activityResult.rows,

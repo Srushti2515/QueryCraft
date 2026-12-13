@@ -1,17 +1,20 @@
 
 import { useEffect, useState } from 'react'
-import { Navigate, Outlet } from 'react-router-dom'
+import { Navigate, Outlet, useLocation } from 'react-router-dom'
+import { applyDocumentTheme, cacheAuthenticatedTheme } from '../utils/themePreference'
 
 function ProtectedRoute() {
   const [isLoading, setIsLoading] = useState(true)
   const [isAuthenticated, setIsAuthenticated] = useState(false)
   const [retryCount, setRetryCount] = useState(0)
+  const location = useLocation()
 
   useEffect(() => {
     const verifyToken = async () => {
       const token = localStorage.getItem('querycraft_token')
 
       if (!token) {
+        applyDocumentTheme(localStorage.getItem('querycraft_theme') || 'light')
         setIsAuthenticated(false)
         setIsLoading(false)
         return
@@ -28,13 +31,16 @@ function ProtectedRoute() {
           }
         )
 
-        if (!response.ok) {
+        const data = await response.json()
+        if (!response.ok || !data.success || !data.user) {
           localStorage.removeItem('querycraft_token')
           localStorage.removeItem('querycraft_user')
+          applyDocumentTheme(localStorage.getItem('querycraft_theme') || 'light')
           setIsAuthenticated(false)
           return
         }
 
+        cacheAuthenticatedTheme(data.user)
         setIsAuthenticated(true)
       } catch (error) {
         console.error('Token verification failed:', error)
@@ -73,7 +79,7 @@ function ProtectedRoute() {
       )
     }
 
-    return <Navigate to="/login" replace />
+    return <Navigate to="/login" replace state={{ from: location }} />
   }
 
   return <Outlet />

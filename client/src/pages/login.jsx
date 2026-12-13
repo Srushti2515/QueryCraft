@@ -1,6 +1,7 @@
 
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { cacheAuthenticatedTheme } from '../utils/themePreference'
 import {
   Database,
   Mail,
@@ -14,6 +15,7 @@ import {
 
 function Login() {
   const navigate = useNavigate()
+  const location = useLocation()
 
   const [showPassword, setShowPassword] = useState(false)
   const [email, setEmail] = useState('')
@@ -60,9 +62,16 @@ function Login() {
           'querycraft_user',
           JSON.stringify(data.user)
         )
+        cacheAuthenticatedTheme(data.user)
       }
 
-      navigate('/dashboard')
+      const requestedLocation = location.state?.from
+      const requestedPath = typeof requestedLocation === 'string'
+        ? requestedLocation
+        : requestedLocation?.pathname
+          ? `${requestedLocation.pathname}${requestedLocation.search || ''}${requestedLocation.hash || ''}`
+          : '/dashboard'
+      navigate(requestedPath.startsWith('/') && !requestedPath.startsWith('//') ? requestedPath : '/dashboard', { replace: true })
 
     } catch (error) {
       setError(error.message || 'Unable to connect to the server.')
