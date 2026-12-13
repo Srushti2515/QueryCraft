@@ -29,7 +29,8 @@ export const getDashboardProgress = async (req, res) => {
       achievementProgress,
     ] = await Promise.all([
       pool.query(
-        `SELECT COUNT(DISTINCT question_id)::INTEGER AS total_questions_attempted,
+        `SELECT TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS activity_as_of_date,
+                COUNT(DISTINCT question_id)::INTEGER AS total_questions_attempted,
                 COUNT(DISTINCT question_id) FILTER (WHERE is_correct = TRUE)::INTEGER AS total_questions_solved,
                 COUNT(*)::INTEGER AS total_submissions,
                 COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct_submissions,
@@ -69,7 +70,11 @@ export const getDashboardProgress = async (req, res) => {
                 COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct
          FROM submissions
          WHERE user_id = $1
-           AND submitted_at >= CURRENT_DATE - INTERVAL '30 days'
+           AND submitted_at >= LEAST(
+             CURRENT_DATE - 6,
+             DATE_TRUNC('month', CURRENT_DATE)::DATE
+           )
+           AND submitted_at < CURRENT_DATE + INTERVAL '1 day'
          GROUP BY submitted_at::DATE
          ORDER BY submitted_at::DATE`,
         [userId]
@@ -290,6 +295,7 @@ export const getDashboardProgress = async (req, res) => {
     return res.status(200).json({
       success: true,
       progress: {
+        activityAsOfDate: summaryResult.rows[0].activity_as_of_date,
         summary: {
           totalQuestionsAttempted:
             summaryResult.rows[0].total_questions_attempted,

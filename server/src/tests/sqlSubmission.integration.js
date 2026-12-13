@@ -907,7 +907,113 @@ try {
   assert.ok(progressWithSevenActivityDays.achievements.find((item) => item.title === '3-Day Learning Streak')?.unlockedAt);
   assert.ok(progressWithSevenActivityDays.achievements.find((item) => item.title === '7-Day Learning Streak')?.unlockedAt);
 
-  console.log(`SQL Playground, progress, and achievement integration checks passed: query restrictions, submission scoring, per-user achievement thresholds and streaks, Retrieve Employee Details regression, duplicate point prevention, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
+  const activityWindow = await pool.query(
+    `SELECT TO_CHAR(CURRENT_DATE, 'YYYY-MM-DD') AS as_of_date,
+            TO_CHAR(DATE_TRUNC('month', CURRENT_DATE)::DATE, 'YYYY-MM-DD') AS month_start,
+            TO_CHAR(LEAST(CURRENT_DATE - 6, DATE_TRUNC('month', CURRENT_DATE)::DATE), 'YYYY-MM-DD') AS range_start,
+            TO_CHAR(CURRENT_DATE - 6, 'YYYY-MM-DD') AS week_start`,
+    []
+  );
+  await pool.query(
+    `INSERT INTO submissions (
+       user_id, question_id, submitted_query, is_correct, score,
+       passed_test_cases, total_test_cases, submitted_at
+     )
+     SELECT $1, chart_rows.question_id, 'SELECT 1', chart_rows.is_correct,
+            0, CASE WHEN chart_rows.is_correct THEN 1 ELSE 0 END, 1,
+            chart_rows.activity_date::TIMESTAMP AT TIME ZONE CURRENT_SETTING('TimeZone')
+     FROM (
+       SELECT 31::BIGINT AS question_id, TRUE AS is_correct,
+              LEAST(CURRENT_DATE - 6, DATE_TRUNC('month', CURRENT_DATE)::DATE) AS activity_date
+       UNION ALL
+       SELECT 32::BIGINT, FALSE, DATE_TRUNC('month', CURRENT_DATE)::DATE
+       UNION ALL
+       SELECT 33::BIGINT, FALSE, CURRENT_DATE
+       UNION ALL
+       SELECT 34::BIGINT, FALSE, CURRENT_DATE + 1
+     ) chart_rows`,
+    [userId]
+  );
+  const chartUserProgress = await getDashboardProgress(baseUrl, refreshedToken);
+  const otherChartUserProgress = await getDashboardProgress(baseUrl, referenceToken);
+  assert.equal(chartUserProgress.activityAsOfDate, activityWindow.rows[0].as_of_date);
+  assert.equal(chartUserProgress.activityByDate.some((row) => row.date > chartUserProgress.activityAsOfDate), false);
+  assert.ok(chartUserProgress.activityByDate.some((row) => row.date === activityWindow.rows[0].range_start));
+  assert.ok(chartUserProgress.activityByDate.some((row) => row.date === activityWindow.rows[0].month_start));
+
+  const expectedActivityByDate = async (forUserId, rangeStart) => {
+    const result = await pool.query(
+      `SELECT TO_CHAR(submitted_at::DATE, 'YYYY-MM-DD') AS date,
+              COUNT(*)::INTEGER AS submissions,
+              COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct
+       FROM submissions
+       WHERE user_id = $1
+         AND submitted_at >= $2::DATE
+         AND submitted_at < CURRENT_DATE + INTERVAL '1 day'
+       GROUP BY submitted_at::DATE
+       ORDER BY submitted_at::DATE`,
+      [forUserId, rangeStart]
+    );
+    return result.rows;
+  };
+  assert.deepEqual(
+    chartUserProgress.activityByDate,
+    await expectedActivityByDate(userId, activityWindow.rows[0].range_start),
+    'The chart API daily attempted and passed counts must match this user’s PostgreSQL submission rows.'
+  );
+  assert.deepEqual(
+    otherChartUserProgress.activityByDate,
+    await expectedActivityByDate(referenceUserId, activityWindow.rows[0].range_start),
+    'The chart API must return only the authenticated user’s activity.'
+  );
+
+  const weeklyRows = chartUserProgress.activityByDate.filter(
+    (row) => row.date >= activityWindow.rows[0].week_start
+  );
+  const weeklyDatabaseTotals = await pool.query(
+    `SELECT COUNT(*)::INTEGER AS submissions,
+            COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct
+     FROM submissions
+     WHERE user_id = $1
+       AND submitted_at >= $2::DATE
+       AND submitted_at < CURRENT_DATE + INTERVAL '1 day'`,
+    [userId, activityWindow.rows[0].week_start]
+  );
+  assert.deepEqual(
+    weeklyRows.reduce((total, row) => ({
+      submissions: total.submissions + row.submissions,
+      correct: total.correct + row.correct,
+    }), { submissions: 0, correct: 0 }),
+    weeklyDatabaseTotals.rows[0],
+    'The last-seven-day chart totals should match PostgreSQL, including the current day.'
+  );
+
+  const monthlyRows = chartUserProgress.activityByDate.filter(
+    (row) => row.date >= activityWindow.rows[0].month_start
+  );
+  const monthlyDatabaseTotals = await pool.query(
+    `SELECT COUNT(*)::INTEGER AS submissions,
+            COUNT(*) FILTER (WHERE is_correct = TRUE)::INTEGER AS correct
+     FROM submissions
+     WHERE user_id = $1
+       AND submitted_at >= $2::DATE
+       AND submitted_at < CURRENT_DATE + INTERVAL '1 day'`,
+    [userId, activityWindow.rows[0].month_start]
+  );
+  assert.deepEqual(
+    monthlyRows.reduce((total, row) => ({
+      submissions: total.submissions + row.submissions,
+      correct: total.correct + row.correct,
+    }), { submissions: 0, correct: 0 }),
+    monthlyDatabaseTotals.rows[0],
+    'The current-month chart totals should match PostgreSQL from the first of the month through the database date.'
+  );
+  const chartRefreshToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const chartProgressAfterRefresh = await getDashboardProgress(baseUrl, chartRefreshToken);
+  assert.equal(chartProgressAfterRefresh.activityAsOfDate, chartUserProgress.activityAsOfDate);
+  assert.deepEqual(chartProgressAfterRefresh.activityByDate, chartUserProgress.activityByDate);
+
+  console.log(`SQL Playground, progress, and chart integration checks passed: authenticated weekly/monthly activity totals and date boundaries, per-user achievement thresholds, submission scoring, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
 } catch (error) {
   console.error('SQL submission integration check failed:', error.stack || error.code || error.message || 'Unexpected integration check error.');
   process.exitCode = 1;

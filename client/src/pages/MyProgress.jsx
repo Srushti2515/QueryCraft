@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import AchievementBadges from './Achievements'
 import useDashboardProgress from '../hooks/useDashboardProgress'
+import { buildActivitySeries } from '../lib/progressActivity'
 
 const EMPTY_ACTIVITY_DATES = []
 
@@ -81,52 +82,6 @@ function getStreaks(activityDates) {
   return { current, longest }
 }
 
-function buildActivitySeries(activityByDate, period) {
-  const records = new Map(
-    activityByDate.map((record) => [record.date, record])
-  )
-  const today = new Date()
-  const start = new Date(today.getFullYear(), today.getMonth(), today.getDate())
-  const length =
-    period === 'Week'
-      ? 7
-      : new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()
-  if (period === 'Week') start.setDate(start.getDate() - 6)
-  else start.setDate(1)
-
-  const days = Array.from({ length }, (_, index) => {
-    const date = new Date(start)
-    date.setDate(start.getDate() + index)
-    const key = dateKey(date)
-    const record = records.get(key)
-    return {
-      date: key,
-      label:
-        period === 'Week'
-          ? date.toLocaleDateString(undefined, { weekday: 'short' })
-          : String(date.getDate()),
-      submissions: record?.submissions ?? 0,
-      correct: record?.correct ?? 0,
-    }
-  })
-
-  if (period === 'Week') return days
-
-  const firstDayOffset = (start.getDay() + 6) % 7
-  const weekCount = Math.ceil((firstDayOffset + length) / 7)
-  return Array.from({ length: weekCount }, (_, weekIndex) => {
-    const weekDays = days.filter(
-      (_, index) => Math.floor((firstDayOffset + index) / 7) === weekIndex
-    )
-    return {
-      date: weekDays[0]?.date,
-      label: `Week ${weekIndex + 1}`,
-      submissions: weekDays.reduce((total, day) => total + day.submissions, 0),
-      correct: weekDays.reduce((total, day) => total + day.correct, 0),
-    }
-  })
-}
-
 function MyProgress({ isDark = false }) {
   const { progress, loading, error } = useDashboardProgress()
   const [period, setPeriod] = useState('Week')
@@ -149,7 +104,11 @@ function MyProgress({ isDark = false }) {
       }
 
   const activitySeries = useMemo(
-    () => buildActivitySeries(progress?.activityByDate ?? [], period),
+    () => buildActivitySeries(
+      progress?.activityByDate ?? [],
+      period,
+      progress?.activityAsOfDate
+    ),
     [progress, period]
   )
   const activityDates = progress?.activityDates ?? EMPTY_ACTIVITY_DATES
@@ -157,6 +116,10 @@ function MyProgress({ isDark = false }) {
   const summary = progress?.summary
   const activityTotal = activitySeries.reduce(
     (total, day) => total + day.submissions,
+    0
+  )
+  const solvedTotal = activitySeries.reduce(
+    (total, day) => total + day.correct,
     0
   )
   const maxActivity = Math.max(
@@ -273,14 +236,21 @@ function MyProgress({ isDark = false }) {
           </div>
         </div>
 
-        <div className="mt-5 flex items-center gap-3">
+        <div className="mt-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className="text-3xl font-bold">
-            {loading ? '…' : progress ? activityTotal : '—'}
+            {loading ? '…' : progress ? `${activityTotal} / ${solvedTotal}` : '—'}
           </span>
           <span className={`text-sm ${theme.muted}`}>
-            submissions in this {period.toLowerCase()} view
+            attempted / solved submissions this {period.toLowerCase()}
           </span>
         </div>
+
+        {!loading && progress ? (
+          <div className={`mt-4 flex flex-wrap gap-4 text-xs ${theme.muted}`} aria-label="Chart legend">
+            <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm bg-[#477DA8]" />Attempted</span>
+            <span className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-sm bg-[#2F7D78]" />Solved (passed submissions)</span>
+          </div>
+        ) : null}
 
         {loading ? (
           <p className={`mt-6 text-sm ${theme.muted}`}>Loading activity…</p>
@@ -295,17 +265,21 @@ function MyProgress({ isDark = false }) {
                 <div
                   key={item.date}
                   className="flex h-full min-w-0 flex-1 flex-col items-center justify-end gap-2"
+                  aria-label={`${item.label}: ${item.submissions} attempted submissions, ${item.correct} passed submissions`}
                 >
-                  <span className={`text-[10px] ${theme.muted}`}>
-                    {item.submissions}
+                  <span className={`text-[10px] ${theme.muted}`} title="Attempted / solved">
+                    {item.submissions} / {item.correct}
                   </span>
-                  <div className={`flex h-36 w-full max-w-14 items-end overflow-hidden rounded-t-md ${theme.track}`}>
+                  <div className={`flex h-36 w-full max-w-14 items-end justify-center gap-1 overflow-hidden rounded-t-md px-1 ${theme.track}`}>
                     <div
-                      className="w-full rounded-t-md bg-[#2F7D78] transition-all"
-                      style={{
-                        height: `${(item.submissions / maxActivity) * 100}%`,
-                      }}
-                      title={`${item.submissions} submissions, ${item.correct} correct`}
+                      className="w-1/2 rounded-t-sm bg-[#477DA8] transition-all"
+                      style={{ height: `${(item.submissions / maxActivity) * 100}%` }}
+                      title={`${item.submissions} attempted submissions`}
+                    />
+                    <div
+                      className="w-1/2 rounded-t-sm bg-[#2F7D78] transition-all"
+                      style={{ height: `${(item.correct / maxActivity) * 100}%` }}
+                      title={`${item.correct} passed submissions`}
                     />
                   </div>
                   <span className={`text-[10px] ${theme.muted}`}>
