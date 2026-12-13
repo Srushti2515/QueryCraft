@@ -57,8 +57,10 @@ export default function CourseDetails({ courseId, theme, onBack, onEnrollmentCha
   const isLearningMode = searchParams.get('mode') === 'learn'
   const [course, setCourse] = useState(null)
   const [activeLessonId, setActiveLessonId] = useState(null)
+  const [completedLessonIds, setCompletedLessonIds] = useState([])
   const [isLoading, setIsLoading] = useState(true)
   const [isJoining, setIsJoining] = useState(false)
+  const [isCompletingLesson, setIsCompletingLesson] = useState(false)
   const [error, setError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [reloadKey, setReloadKey] = useState(0)
@@ -83,6 +85,7 @@ export default function CourseDetails({ courseId, theme, onBack, onEnrollmentCha
         if (active) {
           setCourse(data.course)
           setActiveLessonId(data.course.lessons?.[0]?.id || null)
+          setCompletedLessonIds(data.course.completedLessonIds || [])
         }
       } catch (requestError) {
         if (active) setError(requestError.message || 'Unable to load this course.')
@@ -141,6 +144,44 @@ export default function CourseDetails({ courseId, theme, onBack, onEnrollmentCha
 
   const continueLearning = () => setSearchParams({ mode: 'learn' })
   const showOverview = () => setSearchParams({})
+
+  const markLessonComplete = async () => {
+    if (!course || !activeLesson || !isLearningMode || isCompletingLesson) return
+    setIsCompletingLesson(true)
+    setError('')
+    setSuccessMessage('')
+    try {
+      const token = localStorage.getItem('querycraft_token')
+      if (!token) throw new Error('Please log in again to update your course progress.')
+      const response = await fetch(
+        `${API_BASE}/courses/${course.id}/lessons/${activeLesson.id}/complete`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({}),
+        }
+      )
+      const data = await response.json()
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Unable to save lesson progress.')
+      }
+      setCompletedLessonIds((current) => (
+        current.some((id) => String(id) === String(activeLesson.id))
+          ? current
+          : [...current, String(activeLesson.id)]
+      ))
+      setCourse((current) => ({ ...current, isCompleted: data.courseCompleted }))
+      setSuccessMessage(data.message)
+      onEnrollmentChanged?.()
+    } catch (requestError) {
+      setError(requestError.message || 'Unable to save lesson progress.')
+    } finally {
+      setIsCompletingLesson(false)
+    }
+  }
 
   const displayDuration = (hours) => {
     const value = Number(hours)
@@ -294,6 +335,27 @@ export default function CourseDetails({ courseId, theme, onBack, onEnrollmentCha
                 <p className={`mt-1 text-xs ${theme.muted}`}>{activeLesson.module} · {activeLesson.durationMinutes} minutes</p>
               </div>
               <SQLLessonContent lesson={activeLesson} sampleTables={metadata.sampleTables || []} theme={theme} />
+              {isLearningMode && (
+                <div className={`mt-5 flex flex-col gap-3 border-t ${theme.border} pt-5 sm:flex-row sm:items-center sm:justify-between`}>
+                  <p className={`flex items-center gap-2 text-xs ${theme.muted}`}>
+                    {completedLessonIds.some((id) => String(id) === String(activeLesson.id))
+                      ? <><CheckCircle2 size={15} className="text-[#2F8D85]" /> Lesson completed</>
+                      : 'Mark this lesson complete to save your course progress.'}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={markLessonComplete}
+                    disabled={isCompletingLesson || completedLessonIds.some((id) => String(id) === String(activeLesson.id))}
+                    className="rounded-lg bg-[#286D68] px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {isCompletingLesson
+                      ? 'Saving…'
+                      : completedLessonIds.some((id) => String(id) === String(activeLesson.id))
+                        ? 'Completed'
+                        : 'Mark lesson complete'}
+                  </button>
+                </div>
+              )}
               <div className={`mt-7 flex items-center justify-between gap-3 border-t ${theme.border} pt-5`}>
                 <button
                   onClick={() => setActiveLessonId(course.lessons[activeLessonIndex - 1]?.id)}

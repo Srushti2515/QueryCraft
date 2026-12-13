@@ -170,17 +170,50 @@ try {
   assert.equal(duplicateJoin.status, 200, duplicateJoin.body.message);
   assert.equal(duplicateJoin.body.alreadyEnrolled, true);
 
+  const joinedCourseProgress = await api(baseUrl, '/dashboard/progress', refreshedToken);
+  assert.ok(
+    joinedCourseProgress.body.progress.achievements.find((item) => item.title === 'First Course Joined')?.unlockedAt,
+    'The first authenticated course enrollment should award the course-joined milestone.'
+  );
+
   const ownAfterRefresh = await api(baseUrl, '/courses/enrolled', refreshedToken);
   assert.equal(ownAfterRefresh.status, 200, ownAfterRefresh.body.message);
   assert.equal(ownAfterRefresh.body.courses.length, 7);
   assert.equal(ownAfterRefresh.body.courses.filter((item) => String(item.id) === String(course.id)).length, 1);
 
-  await pool.query(
-    `UPDATE course_enrollments
-     SET completed_at = CURRENT_TIMESTAMP
-     WHERE user_id = $1 AND course_id = $2`,
-    [userId, course.id]
+  const learningCourse = await api(baseUrl, `/courses/${course.id}?mode=learn`, refreshedToken);
+  assert.equal(learningCourse.status, 200, learningCourse.body.message);
+  assert.deepEqual(learningCourse.body.course.completedLessonIds, []);
+  let latestLessonCompletion;
+  for (const lesson of learningCourse.body.course.lessons) {
+    latestLessonCompletion = await api(
+      baseUrl,
+      `/courses/${course.id}/lessons/${lesson.id}/complete`,
+      refreshedToken,
+      { method: 'POST', body: '{}' }
+    );
+    assert.equal(latestLessonCompletion.status, 200, latestLessonCompletion.body.message);
+  }
+  assert.equal(latestLessonCompletion.body.courseCompleted, true, 'A course completes only after all of its lessons are recorded complete.');
+  const duplicateLessonCompletion = await api(
+    baseUrl,
+    `/courses/${course.id}/lessons/${learningCourse.body.course.lessons[0].id}/complete`,
+    refreshedToken,
+    { method: 'POST', body: '{}' }
   );
+  assert.equal(duplicateLessonCompletion.status, 200);
+  assert.equal(duplicateLessonCompletion.body.alreadyCompleted, true, 'Repeating lesson completion should be idempotent.');
+  const storedLessonCompletions = await pool.query(
+    `SELECT COUNT(*)::INTEGER AS count
+     FROM learning_activity
+     WHERE user_id = $1 AND activity_type = 'lesson_completed' AND reference_id = $2`,
+    [userId, learningCourse.body.course.lessons[0].id]
+  );
+  assert.equal(storedLessonCompletions.rows[0].count, 1, 'Repeated lesson completion must not duplicate persisted activity.');
+  const completedLearningCourse = await api(baseUrl, `/courses/${course.id}?mode=learn`, refreshedToken);
+  assert.equal(completedLearningCourse.body.course.isCompleted, true);
+  assert.equal(completedLearningCourse.body.course.completedLessonIds.length, learningCourse.body.course.lessons.length);
+
   const ownDashboardProgress = await api(baseUrl, '/dashboard/progress', refreshedToken);
   assert.equal(ownDashboardProgress.status, 200, ownDashboardProgress.body.message);
   assert.deepEqual(
@@ -192,6 +225,10 @@ try {
     ],
     [7, 1, 14.3, 1],
     'Dashboard course progress should match this user’s persisted enrollments and completion records.'
+  );
+  assert.ok(
+    ownDashboardProgress.body.progress.achievements.find((item) => item.title === 'First Course Completed')?.unlockedAt,
+    'Completing all enrolled course lessons should persist the course-completed milestone.'
   );
 
   const otherEnrollments = await api(baseUrl, '/courses/enrolled', otherToken);
@@ -209,6 +246,18 @@ try {
     [0, 0, 0, 0],
     'Dashboard course statistics must remain private to the enrolled user.'
   );
+  assert.equal(
+    otherDashboardProgress.body.progress.achievements.some((item) => item.unlockedAt),
+    false,
+    'Course achievements must not be visible to a different authenticated account.'
+  );
+  const otherUserLessonCompletion = await api(
+    baseUrl,
+    `/courses/${course.id}/lessons/${learningCourse.body.course.lessons[0].id}/complete`,
+    otherToken,
+    { method: 'POST', body: '{}' }
+  );
+  assert.equal(otherUserLessonCompletion.status, 403, 'A user must not mark lessons complete in another user’s course enrollment.');
   const otherCatalog = await api(baseUrl, '/courses', otherToken);
   assert.equal(otherCatalog.body.courses.find((item) => String(item.id) === String(course.id)).isEnrolled, false);
   const otherCourseDetail = await api(baseUrl, `/courses/${course.id}`, otherToken);
@@ -224,7 +273,7 @@ try {
   );
   assert.equal(persistedRows.rows[0].count, 1, 'Unique enrollment must persist once in PostgreSQL.');
 
-  console.log('Course and preferences integration checks passed: authenticated per-user theme persistence, course enrollment and completion progress, exact seven-course catalog, course content access, duplicate prevention, tutorial compatibility, and user isolation.');
+  console.log('Course and preferences integration checks passed: authenticated theme, course enrollment and lesson completion achievements, duplicate prevention, exact seven-course catalog, tutorial compatibility, and user isolation.');
 } catch (error) {
   console.error('Course enrollment integration check failed:', error.code || error.message || 'Unexpected integration check error.');
   process.exitCode = 1;

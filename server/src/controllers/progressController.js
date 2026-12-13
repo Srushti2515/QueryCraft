@@ -1,8 +1,21 @@
 import pool from '../config/db.js'
+import { awardEligibleAchievements, getAchievementProgress } from '../services/achievementService.js'
 
 export const getDashboardProgress = async (req, res) => {
   try {
     const userId = req.userId
+    const achievementClient = await pool.connect()
+    try {
+      await achievementClient.query('BEGIN')
+      await awardEligibleAchievements(achievementClient, userId)
+      await achievementClient.query('COMMIT')
+    } catch (error) {
+      await achievementClient.query('ROLLBACK').catch(() => {})
+      throw error
+    } finally {
+      achievementClient.release()
+    }
+
     const [
       summaryResult,
       courseResult,
@@ -13,6 +26,7 @@ export const getDashboardProgress = async (req, res) => {
       achievementsResult,
       milestonesResult,
       recentActivityResult,
+      achievementProgress,
     ] = await Promise.all([
       pool.query(
         `SELECT COUNT(DISTINCT question_id)::INTEGER AS total_questions_attempted,
@@ -252,7 +266,26 @@ export const getDashboardProgress = async (req, res) => {
          LIMIT 10`,
         [userId]
       ),
+      getAchievementProgress(pool, userId),
     ])
+
+    const progressByRequirement = {
+      questions_solved: Number(achievementProgress.questions_solved) || 0,
+      courses_joined: Number(achievementProgress.courses_joined) || 0,
+      courses_completed: Number(achievementProgress.courses_completed) || 0,
+      learning_streak: Number(achievementProgress.learning_streak) || 0,
+    }
+    const achievements = achievementsResult.rows.map((achievement) => {
+      const requirement = Number(achievement.requirementValue) || 0
+      const current = Number(progressByRequirement[achievement.requirementType]) || 0
+      return {
+        ...achievement,
+        currentProgress: current,
+        progressPercent: requirement > 0
+          ? Math.min(100, Math.round((current / requirement) * 100))
+          : 0,
+      }
+    })
 
     return res.status(200).json({
       success: true,
@@ -281,7 +314,7 @@ export const getDashboardProgress = async (req, res) => {
         difficultyPerformance: performanceResult.rows.filter(
           (row) => row.category === 'difficulty'
         ),
-        achievements: achievementsResult.rows,
+        achievements,
         milestones: milestonesResult.rows,
         recentActivity: recentActivityResult.rows,
       },

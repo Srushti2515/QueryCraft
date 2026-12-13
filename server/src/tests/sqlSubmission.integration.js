@@ -289,6 +289,8 @@ try {
       'A new account should have meaningful zero dashboard statistics.'
     );
     assert.deepEqual(progress.recentActivity, [], 'A new account should have no recorded recent activity.');
+    assert.ok(progress.achievements.length > 0, 'The milestone catalog should be available to new accounts.');
+    assert.equal(progress.achievements.some((item) => item.unlockedAt), false, 'New accounts should start with every achievement locked.');
   }
   assert.equal(questionStatus(initialQuestions, 15), 'Not Attempted');
   assert.equal(questionStatus(initialReferenceQuestions, 15), 'Not Attempted');
@@ -458,6 +460,17 @@ try {
   const afterFailedAttempt = await getQuestions(baseUrl, token);
   assert.equal(questionStatus(afterFailedAttempt, 4), 'Attempted');
   assert.equal(questionStatus(afterFailedAttempt, 1), 'Not Attempted');
+  const failedOnlyProgress = await getDashboardProgress(baseUrl, token);
+  assert.equal(
+    failedOnlyProgress.achievements.find((item) => item.title === '5 Questions Solved')?.currentProgress,
+    1,
+    'A failed submission must not increase the solved-question achievement counter.'
+  );
+  assert.equal(
+    failedOnlyProgress.achievements.find((item) => item.title === '5 Questions Solved')?.unlockedAt,
+    null,
+    'A failed submission must not unlock a solved-question achievement.'
+  );
 
   const orderedCorrect = await submit(
     baseUrl,
@@ -596,6 +609,22 @@ try {
     [5, 4, 60],
     'Dashboard totals should match the authenticated user’s distinct question and awarded score records.'
   );
+  assert.equal(
+    userDashboardProgress.achievements.find((item) => item.title === 'First SQL Question Solved')?.unlockedAt != null,
+    true,
+    'The first fully evaluated successful solve should unlock the first-solve achievement.'
+  );
+  const fiveSolvedAchievement = userDashboardProgress.achievements.find((item) => item.title === '5 Questions Solved');
+  assert.equal(fiveSolvedAchievement?.unlockedAt, null, 'Four distinct successful solves must not unlock the five-solve milestone.');
+  assert.equal(fiveSolvedAchievement?.currentProgress, 4, 'Locked milestones should show progress from successful distinct questions.');
+  const userEarnedAchievementRows = await pool.query(
+    `SELECT COUNT(*)::INTEGER AS count
+     FROM user_achievements ua
+     JOIN achievements a ON a.id = ua.achievement_id
+     WHERE ua.user_id = $1 AND a.title = 'First SQL Question Solved'`,
+    [userId]
+  );
+  assert.equal(userEarnedAchievementRows.rows[0].count, 1, 'Repeating a solved submission must not duplicate its achievement record.');
   assert.equal(
     userDashboardProgress.summary.accuracy,
     Math.round((stored.rows[0].correct / stored.rows[0].attempts) * 1000) / 10,
@@ -749,6 +778,31 @@ try {
     solved: 4,
     remaining: questionSeedRows.length - 4,
   });
+  const referenceProgressAfterFiftySolves = await getDashboardProgress(baseUrl, referenceToken);
+  for (const title of [
+    'First SQL Question Solved',
+    '5 Questions Solved',
+    '10 Questions Solved',
+    '25 Questions Solved',
+    '50 Questions Solved',
+  ]) {
+    assert.ok(
+      referenceProgressAfterFiftySolves.achievements.find((item) => item.title === title)?.unlockedAt,
+      `${title} should unlock only after the successful question evaluations reach its threshold.`
+    );
+  }
+  const referenceRefreshToken = jwt.sign({ userId: referenceUserId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const referenceProgressAfterRefresh = await getDashboardProgress(baseUrl, referenceRefreshToken);
+  assert.deepEqual(
+    referenceProgressAfterRefresh.achievements.map((item) => [item.title, item.unlockedAt]),
+    referenceProgressAfterFiftySolves.achievements.map((item) => [item.title, item.unlockedAt]),
+    'Earned achievements should remain persisted after a refreshed authenticated session.'
+  );
+  assert.equal(
+    (await getDashboardProgress(baseUrl, refreshedToken)).achievements.find((item) => item.title === '50 Questions Solved')?.unlockedAt,
+    null,
+    'One user’s solved-question achievements must not appear for another account.'
+  );
 
   const auditReport = [
     '# SQL Practice Question Audit',
@@ -821,7 +875,39 @@ try {
   );
   assert.deepEqual(employeeSubmissions.rows[0], { points: 10, solved_submissions: 2 });
 
-  console.log(`SQL Playground and dashboard progress integration checks passed: query restrictions, submission scoring, user-scoped progress, Retrieve Employee Details sample/schema/run/submit regression, duplicate point prevention, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
+  const concurrentSolveResults = await Promise.all([
+    submit(baseUrl, refreshedToken, 1, questionReferenceQueries[1]),
+    submit(baseUrl, refreshedToken, 1, questionReferenceQueries[1]),
+  ]);
+  assert.ok(concurrentSolveResults.every((result) => result.status === 'Passed'));
+  assert.deepEqual(
+    concurrentSolveResults.map((result) => result.pointsAwarded).sort((left, right) => left - right),
+    [0, 10],
+    'Concurrent successful submissions for one question should award its points only once.'
+  );
+  const concurrentQuestionRecords = await pool.query(
+    `SELECT COUNT(*) FILTER (WHERE is_correct)::INTEGER AS solved_submissions,
+            COALESCE(SUM(score), 0)::INTEGER AS points
+     FROM submissions
+     WHERE user_id = $1 AND question_id = 1`,
+    [userId]
+  );
+  assert.deepEqual(concurrentQuestionRecords.rows[0], { solved_submissions: 2, points: 10 });
+  const progressAfterConcurrentSolve = await getDashboardProgress(baseUrl, refreshedToken);
+  assert.ok(progressAfterConcurrentSolve.achievements.find((item) => item.title === '5 Questions Solved')?.unlockedAt);
+  assert.equal(progressAfterConcurrentSolve.achievements.find((item) => item.title === '10 Questions Solved')?.currentProgress, 6);
+
+  await pool.query(
+    `INSERT INTO learning_activity (user_id, activity_type, activity_date)
+     SELECT $1, 'quiz_completed', CURRENT_DATE - day_offset
+     FROM generate_series(1, 6) AS days(day_offset)`,
+    [userId]
+  );
+  const progressWithSevenActivityDays = await getDashboardProgress(baseUrl, refreshedToken);
+  assert.ok(progressWithSevenActivityDays.achievements.find((item) => item.title === '3-Day Learning Streak')?.unlockedAt);
+  assert.ok(progressWithSevenActivityDays.achievements.find((item) => item.title === '7-Day Learning Streak')?.unlockedAt);
+
+  console.log(`SQL Playground, progress, and achievement integration checks passed: query restrictions, submission scoring, per-user achievement thresholds and streaks, Retrieve Employee Details regression, duplicate point prevention, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
 } catch (error) {
   console.error('SQL submission integration check failed:', error.stack || error.code || error.message || 'Unexpected integration check error.');
   process.exitCode = 1;

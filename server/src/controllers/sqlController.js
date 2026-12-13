@@ -9,6 +9,7 @@ import {
   resolveFixtureTableDefinitions,
 } from '../services/sqlEvaluationService.js';
 import { resultsMatch } from '../services/sqlResultComparator.js';
+import { awardEligibleAchievements } from '../services/achievementService.js';
 import pool from '../config/db.js';
 import practicePool from '../config/practiceDb.js';
 
@@ -389,6 +390,8 @@ export const submitSQLAnswer = async (req, res) => {
           [req.userId, questionId]
         );
       }
+
+      await awardEligibleAchievements(client, req.userId);
 
       await client.query('COMMIT');
       transactionOpen = false;

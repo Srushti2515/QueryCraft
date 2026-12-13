@@ -100,6 +100,16 @@ export function AchievementBadges({
         secondary: 'bg-[#EDF2F5]',
       }
   const unlockedIds = new Set(unlocked.map((item) => item.id))
+  const achievementGroups = [
+    {
+      title: 'Earned achievements',
+      items: filteredAchievements.filter((item) => unlockedIds.has(item.id)),
+    },
+    {
+      title: 'Locked achievements',
+      items: filteredAchievements.filter((item) => !unlockedIds.has(item.id)),
+    },
+  ].filter((group) => group.items.length > 0)
 
   return (
     <section className={`rounded-2xl border p-5 sm:p-6 ${theme.card}`}>
@@ -178,70 +188,110 @@ export function AchievementBadges({
             ))}
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {filteredAchievements.map((achievement) => {
-              const isUnlocked = unlockedIds.has(achievement.id)
-              const earnedDate = isUnlocked
-                ? formatDate(achievement.unlockedAt)
-                : null
+          {unlocked.length === 0 && filter !== 'Locked' && categoryFilter === 'All' ? (
+            <p className={`mt-4 rounded-xl p-4 text-sm ${theme.secondary} ${theme.muted}`}>
+              No achievements earned yet. Solve a SQL question, join a course, or build a learning streak to unlock your first badge.
+            </p>
+          ) : null}
+          {filteredAchievements.length === 0 ? (
+            <p className={`mt-4 text-sm ${theme.muted}`}>No achievements match these filters.</p>
+          ) : (
+            <div className="mt-5 space-y-6">
+              {achievementGroups.map((group) => (
+                <section key={group.title}>
+                  <h3 className={`mb-3 text-sm font-semibold ${theme.muted}`}>
+                    {group.title} <span className="font-normal">({group.items.length})</span>
+                  </h3>
+                  <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                    {group.items.map((achievement) => {
+                      const isUnlocked = unlockedIds.has(achievement.id)
+                      const earnedDate = isUnlocked ? formatDate(achievement.unlockedAt) : null
+                      const requirementValue = Number(achievement.requirementValue) || 0
+                      const currentProgress = Math.min(
+                        Number(achievement.currentProgress) || 0,
+                        requirementValue
+                      )
 
-              return (
-                <article
-                  key={achievement.id}
-                  className={`rounded-xl border p-4 ${
-                    isUnlocked
-                      ? 'border-[#2F7D78]/30 bg-[#2F7D78]/5'
-                      : `${theme.secondary} border-transparent`
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="flex items-center gap-2">
-                      <Award
-                        size={19}
-                        className={isUnlocked ? 'text-[#D6A65D]' : theme.muted}
-                      />
-                      <h3 className="text-sm font-semibold">
-                        {achievement.title}
-                      </h3>
-                    </div>
-                    {isUnlocked ? (
-                      <CheckCircle2
-                        size={17}
-                        className="shrink-0 text-[#2F7D78]"
-                        aria-label="Unlocked"
-                      />
-                    ) : (
-                      <LockKeyhole
-                        size={16}
-                        className={`shrink-0 ${theme.muted}`}
-                        aria-label="Locked"
-                      />
-                    )}
+                      return (
+                        <article
+                          key={achievement.id}
+                          className={`rounded-xl border p-4 ${
+                            isUnlocked
+                              ? 'border-[#2F7D78]/30 bg-[#2F7D78]/5'
+                              : `${theme.secondary} border-transparent`
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex items-center gap-2">
+                              <Award
+                                size={19}
+                                className={isUnlocked ? 'text-[#D6A65D]' : theme.muted}
+                              />
+                              <h4 className="text-sm font-semibold">{achievement.title}</h4>
+                            </div>
+                            {isUnlocked ? (
+                              <CheckCircle2
+                                size={17}
+                                className="shrink-0 text-[#2F7D78]"
+                                aria-label="Unlocked"
+                              />
+                            ) : (
+                              <LockKeyhole
+                                size={16}
+                                className={`shrink-0 ${theme.muted}`}
+                                aria-label="Locked"
+                              />
+                            )}
+                          </div>
+                          {achievement.description ? (
+                            <p className={`mt-2 text-xs leading-5 ${theme.muted}`}>
+                              {achievement.description}
+                            </p>
+                          ) : null}
+                          <p className={`mt-3 text-[10px] font-semibold uppercase tracking-wide ${theme.muted}`}>
+                            {getCategory(achievement)}
+                          </p>
+                          <p className={`mt-3 text-xs ${theme.muted}`}>
+                            {isUnlocked
+                              ? earnedDate
+                                ? `Earned ${earnedDate}`
+                                : 'Earned date unavailable'
+                              : `Requirement: ${formatRequirement(achievement)}`}
+                          </p>
+                          {!isUnlocked && requirementValue > 0 ? (
+                            <div className="mt-3">
+                              <div className={`mb-1 flex justify-between text-[10px] ${theme.muted}`}>
+                                <span>Progress</span>
+                                <span>{currentProgress} / {requirementValue}</span>
+                              </div>
+                              <div
+                                className={`h-1.5 overflow-hidden rounded-full ${isDark ? 'bg-[#314353]' : 'bg-[#E3E9ED]'}`}
+                                role="progressbar"
+                                aria-label={`${achievement.title} progress`}
+                                aria-valuemin={0}
+                                aria-valuemax={requirementValue}
+                                aria-valuenow={currentProgress}
+                              >
+                                <div
+                                  className="h-full rounded-full bg-[#2F7D78]"
+                                  style={{ width: `${achievement.progressPercent || 0}%` }}
+                                />
+                              </div>
+                            </div>
+                          ) : null}
+                          {Number(achievement.xpReward) > 0 ? (
+                            <p className="mt-3 text-xs font-semibold text-[#B58A48]">
+                              {isUnlocked ? '+' : ''}{achievement.xpReward} XP
+                            </p>
+                          ) : null}
+                        </article>
+                      )
+                    })}
                   </div>
-                  {achievement.description ? (
-                    <p className={`mt-2 text-xs leading-5 ${theme.muted}`}>
-                      {achievement.description}
-                    </p>
-                  ) : null}
-                  <p className={`mt-3 text-[10px] font-semibold uppercase tracking-wide ${theme.muted}`}>
-                    {getCategory(achievement)}
-                  </p>
-                  <p className={`mt-3 text-xs ${theme.muted}`}>
-                    {isUnlocked
-                      ? earnedDate
-                        ? `Earned ${earnedDate}`
-                        : 'Earned date unavailable'
-                      : `Requirement: ${formatRequirement(achievement)}`}
-                  </p>
-                  {Number(achievement.xpReward) > 0 ? (
-                    <p className="mt-2 text-xs font-semibold text-[#B58A48]">
-                      {isUnlocked ? '+' : ''}{achievement.xpReward} XP
-                    </p>
-                  ) : null}
-                </article>
-              )
-            })}
-          </div>
+                </section>
+              ))}
+            </div>
+          )}
         </>
       )}
 

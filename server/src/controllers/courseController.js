@@ -1,4 +1,5 @@
 import pool from '../config/db.js';
+import { awardEligibleAchievements } from '../services/achievementService.js';
 
 const parseCourseId = (value) => {
   const courseId = Number(value);
@@ -127,6 +128,15 @@ export const getCourseDetails = async (req, res) => {
     course.lessonCount = lessonsResult.rows.length;
     if (wantsLearningContent) {
       course.lessons = lessonsResult.rows.map(mapLesson);
+      const completedLessonsResult = await pool.query(
+        `SELECT DISTINCT reference_id::TEXT AS lesson_id
+         FROM learning_activity
+         WHERE user_id = $1
+           AND activity_type = 'lesson_completed'
+           AND reference_id = ANY($2::BIGINT[])`,
+        [req.userId, lessonsResult.rows.map((lesson) => lesson.id)]
+      );
+      course.completedLessonIds = completedLessonsResult.rows.map((row) => row.lesson_id);
     } else {
       delete course.metadata.sampleTables;
       course.lessons = lessonsResult.rows.map(mapLessonOverview);
@@ -169,16 +179,23 @@ export const enrollInCourse = async (req, res) => {
     return res.status(400).json({ success: false, message: 'Invalid course ID.' });
   }
 
+  let client;
+  let transactionOpen = false;
   try {
-    const courseResult = await pool.query(
+    client = await pool.connect();
+    await client.query('BEGIN');
+    transactionOpen = true;
+    const courseResult = await client.query(
       'SELECT id FROM courses WHERE id = $1 AND is_published = TRUE',
       [courseId]
     );
     if (!courseResult.rows.length) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
       return res.status(404).json({ success: false, message: 'This course is not available.' });
     }
 
-    const enrollmentResult = await pool.query(
+    const enrollmentResult = await client.query(
       `INSERT INTO course_enrollments (user_id, course_id)
        VALUES ($1, $2)
        ON CONFLICT (user_id, course_id) DO NOTHING
@@ -189,7 +206,7 @@ export const enrollInCourse = async (req, res) => {
     let enrolledAt = enrollmentResult.rows[0]?.enrolledAt;
     const alreadyEnrolled = enrollmentResult.rows.length === 0;
     if (alreadyEnrolled) {
-      const existingResult = await pool.query(
+      const existingResult = await client.query(
         `SELECT enrolled_at AS "enrolledAt"
          FROM course_enrollments
          WHERE user_id = $1 AND course_id = $2`,
@@ -197,6 +214,10 @@ export const enrollInCourse = async (req, res) => {
       );
       enrolledAt = existingResult.rows[0]?.enrolledAt;
     }
+
+    await awardEligibleAchievements(client, req.userId);
+    await client.query('COMMIT');
+    transactionOpen = false;
 
     return res.status(alreadyEnrolled ? 200 : 201).json({
       success: true,
@@ -206,8 +227,130 @@ export const enrollInCourse = async (req, res) => {
       message: alreadyEnrolled ? 'You are already enrolled in this course.' : 'You have joined the course.',
     });
   } catch (error) {
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => {});
     console.error('Course enrollment error:', error.code || 'DatabaseError');
     return res.status(500).json({ success: false, message: 'Unable to join this course.' });
+  } finally {
+    client?.release();
+  }
+};
+
+export const completeCourseLesson = async (req, res) => {
+  const courseId = parseCourseId(req.params.id);
+  const lessonId = parseCourseId(req.params.lessonId);
+  if (!courseId || !lessonId) {
+    return res.status(400).json({ success: false, message: 'Choose a valid course lesson.' });
+  }
+
+  let client;
+  let transactionOpen = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    transactionOpen = true;
+    const enrollmentResult = await client.query(
+      `SELECT id, completed_at
+       FROM course_enrollments
+       WHERE user_id = $1 AND course_id = $2
+       FOR UPDATE`,
+      [req.userId, courseId]
+    );
+    if (!enrollmentResult.rows.length) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      return res.status(403).json({ success: false, message: 'Join this course before completing its lessons.' });
+    }
+
+    const lessonResult = await client.query(
+      'SELECT id FROM lessons WHERE id = $1 AND course_id = $2',
+      [lessonId, courseId]
+    );
+    if (!lessonResult.rows.length) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      return res.status(404).json({ success: false, message: 'This lesson is not part of the selected course.' });
+    }
+
+    await client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('lesson-completion:' || $1::TEXT || ':' || $2::TEXT, 0))`,
+      [req.userId, lessonId]
+    );
+    const existingResult = await client.query(
+      `SELECT EXISTS (
+         SELECT 1 FROM learning_activity
+         WHERE user_id = $1 AND activity_type = 'lesson_completed' AND reference_id = $2
+       ) AS already_completed`,
+      [req.userId, lessonId]
+    );
+    const alreadyCompleted = existingResult.rows[0].already_completed;
+    if (!alreadyCompleted) {
+      await client.query(
+        `INSERT INTO learning_activity (user_id, activity_type, reference_id)
+         VALUES ($1, 'lesson_completed', $2)`,
+        [req.userId, lessonId]
+      );
+    }
+
+    const lessonProgressResult = await client.query(
+      `SELECT COUNT(*)::INTEGER AS total_lessons,
+              COUNT(*) FILTER (
+                WHERE EXISTS (
+                  SELECT 1 FROM learning_activity activity
+                  WHERE activity.user_id = $2
+                    AND activity.activity_type = 'lesson_completed'
+                    AND activity.reference_id = lessons.id
+                )
+              )::INTEGER AS completed_lessons
+       FROM lessons
+       WHERE course_id = $1`,
+      [courseId, req.userId]
+    );
+    const totalLessons = lessonProgressResult.rows[0].total_lessons;
+    const completedLessons = lessonProgressResult.rows[0].completed_lessons;
+    if (totalLessons === 0) {
+      await client.query('ROLLBACK');
+      transactionOpen = false;
+      return res.status(409).json({ success: false, message: 'This course has no lessons to complete.' });
+    }
+
+    let courseCompleted = Boolean(enrollmentResult.rows[0].completed_at);
+    let newlyCompletedCourse = false;
+    if (completedLessons === totalLessons && !courseCompleted) {
+      const completedResult = await client.query(
+        `UPDATE course_enrollments
+         SET completed_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND user_id = $2
+         RETURNING completed_at`,
+        [enrollmentResult.rows[0].id, req.userId]
+      );
+      newlyCompletedCourse = completedResult.rows.length > 0;
+      courseCompleted = courseCompleted || newlyCompletedCourse;
+    }
+
+    await awardEligibleAchievements(client, req.userId);
+    await client.query('COMMIT');
+    transactionOpen = false;
+
+    return res.status(200).json({
+      success: true,
+      lessonId,
+      alreadyCompleted,
+      completedLessons,
+      totalLessons,
+      courseCompleted,
+      newlyCompletedCourse,
+      message: newlyCompletedCourse
+        ? 'Lesson completed. You have completed the course!'
+        : alreadyCompleted
+          ? 'This lesson was already marked complete.'
+          : 'Lesson marked complete.',
+    });
+  } catch (error) {
+    if (transactionOpen) await client.query('ROLLBACK').catch(() => {});
+    console.error('Course lesson completion error:', error.code || 'DatabaseError');
+    return res.status(500).json({ success: false, message: 'Unable to record lesson completion.' });
+  } finally {
+    client?.release();
   }
 };
 
