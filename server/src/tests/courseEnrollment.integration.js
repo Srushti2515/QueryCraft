@@ -57,6 +57,44 @@ try {
   const defaultPreferences = await api(baseUrl, '/preferences', token);
   assert.equal(defaultPreferences.status, 200, defaultPreferences.body.message);
   assert.equal(defaultPreferences.body.preferences.theme, 'light');
+  assert.deepEqual(defaultPreferences.body.preferences.reminders, {
+    enabled: false,
+    time: '18:00',
+    timeZone: null,
+  });
+  const reminderPreference = await api(baseUrl, '/preferences/reminders', token, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled: true, time: '00:00', timeZone: 'UTC' }),
+  });
+  assert.equal(reminderPreference.status, 200, reminderPreference.body.message);
+  assert.deepEqual(reminderPreference.body.preferences, { enabled: true, time: '00:00', timeZone: 'UTC' });
+  const persistedReminderPreference = await api(baseUrl, '/preferences', refreshedToken);
+  assert.deepEqual(persistedReminderPreference.body.preferences.reminders, reminderPreference.body.preferences);
+  const dueReminder = await api(baseUrl, '/preferences/reminders/check', token, { method: 'POST', body: '{}' });
+  assert.equal(dueReminder.status, 200, dueReminder.body.message);
+  assert.equal(dueReminder.body.reminder.activityToday, false, 'Course joins do not count as practice activity for reminders.');
+  assert.equal(dueReminder.body.reminder.reminderDue, true, 'An enabled reminder becomes due after its preferred time when there is no practice today.');
+  const repeatedReminderCheck = await api(baseUrl, '/preferences/reminders/check', refreshedToken, { method: 'POST', body: '{}' });
+  assert.equal(repeatedReminderCheck.body.reminder.reminderDue, true, 'Repeated checks return the same pending reminder rather than creating duplicates.');
+  assert.equal(repeatedReminderCheck.body.reminder.date, dueReminder.body.reminder.date);
+  const dismissedReminder = await api(baseUrl, '/preferences/reminders/dismiss', token, { method: 'POST', body: '{}' });
+  assert.equal(dismissedReminder.status, 200, dismissedReminder.body.message);
+  const dismissedCheck = await api(baseUrl, '/preferences/reminders/check', token, { method: 'POST', body: '{}' });
+  assert.equal(dismissedCheck.body.reminder.reminderDue, false, 'A dismissed in-app reminder stays dismissed for that local day.');
+  const disabledPreference = await api(baseUrl, '/preferences/reminders', token, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled: false, time: '00:00', timeZone: 'UTC' }),
+  });
+  assert.equal(disabledPreference.status, 200);
+  const disabledCheck = await api(baseUrl, '/preferences/reminders/check', token, { method: 'POST', body: '{}' });
+  assert.equal(disabledCheck.body.reminder.reminderDue, false, 'Disabled reminders must not appear.');
+  const otherReminderPreference = await api(baseUrl, '/preferences', otherToken);
+  assert.deepEqual(otherReminderPreference.body.preferences.reminders, { enabled: false, time: '18:00', timeZone: null });
+  const invalidReminderPreference = await api(baseUrl, '/preferences/reminders', token, {
+    method: 'PATCH',
+    body: JSON.stringify({ enabled: true, time: '25:75', timeZone: 'Not/A_Timezone' }),
+  });
+  assert.equal(invalidReminderPreference.status, 400, 'Malformed reminder times and time zones should be rejected.');
   const darkPreference = await api(baseUrl, '/preferences/theme', token, {
     method: 'PATCH',
     body: JSON.stringify({ theme: 'dark' }),
@@ -83,6 +121,8 @@ try {
 
   const unauthenticated = await api(baseUrl, '/courses');
   assert.equal(unauthenticated.status, 401, 'Course catalog must require authentication.');
+  const unauthenticatedReminder = await api(baseUrl, '/preferences/reminders/check', null, { method: 'POST', body: '{}' });
+  assert.equal(unauthenticatedReminder.status, 401, 'Reminder checks must require authentication.');
 
   const catalog = await api(baseUrl, '/courses', token);
   assert.equal(catalog.status, 200, catalog.body.message);

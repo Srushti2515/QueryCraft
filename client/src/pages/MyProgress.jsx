@@ -29,12 +29,6 @@ const parseDateKey = (value) => {
   return new Date(year, month - 1, day)
 }
 
-const addDays = (value, amount) => {
-  const date = parseDateKey(value)
-  date.setDate(date.getDate() + amount)
-  return dateKey(date)
-}
-
 const formatDate = (value, options = { month: 'short', day: 'numeric', year: 'numeric' }) => {
   if (!value) return 'Date unavailable'
   const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
@@ -42,44 +36,6 @@ const formatDate = (value, options = { month: 'short', day: 'numeric', year: 'nu
     : new Date(value)
   if (Number.isNaN(date.getTime())) return 'Date unavailable'
   return date.toLocaleDateString(undefined, options)
-}
-
-function getStreaks(activityDates) {
-  const activeDates = new Set(activityDates)
-  const sortedDates = [...activeDates].sort()
-  let longest = 0
-  let sequence = 0
-  let previousDate = null
-
-  sortedDates.forEach((value) => {
-    const currentDay = Date.parse(`${value}T00:00:00Z`)
-    const previousDay = previousDate
-      ? Date.parse(`${previousDate}T00:00:00Z`)
-      : null
-
-    sequence =
-      previousDay !== null && currentDay - previousDay === 86400000
-        ? sequence + 1
-        : 1
-    longest = Math.max(longest, sequence)
-    previousDate = value
-  })
-
-  const today = dateKey(new Date())
-  const startingDate = activeDates.has(today)
-    ? today
-    : activeDates.has(addDays(today, -1))
-      ? addDays(today, -1)
-      : null
-  let current = 0
-  let cursor = startingDate
-
-  while (cursor && activeDates.has(cursor)) {
-    current += 1
-    cursor = addDays(cursor, -1)
-  }
-
-  return { current, longest }
 }
 
 function MyProgress({ isDark = false }) {
@@ -112,7 +68,10 @@ function MyProgress({ isDark = false }) {
     [progress, period]
   )
   const activityDates = progress?.activityDates ?? EMPTY_ACTIVITY_DATES
-  const streaks = useMemo(() => getStreaks(activityDates), [activityDates])
+  const streaks = {
+    current: progress?.streak?.currentDays ?? 0,
+    longest: progress?.streak?.longestDays ?? 0,
+  }
   const summary = progress?.summary
   const activityTotal = activitySeries.reduce(
     (total, day) => total + day.submissions,
@@ -588,6 +547,9 @@ function ConsistencyCard({ activeDates, streaks, loading, error, theme }) {
           theme={theme}
         />
       </div>
+      {!loading && !error && activeDates.length === 0 ? (
+        <p className={`mt-4 text-sm ${theme.muted}`}>No practice activity has been recorded yet. Submit a SQL answer or complete a learning activity to start your streak.</p>
+      ) : null}
     </section>
   )
 }

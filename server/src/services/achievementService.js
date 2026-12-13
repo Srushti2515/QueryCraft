@@ -2,19 +2,14 @@ const activityDateCte = `
   WITH activity_dates AS (
     SELECT activity_date AS active_date
     FROM learning_activity
-    WHERE user_id = $1 AND activity_date IS NOT NULL
+    WHERE user_id = $1
+      AND activity_date IS NOT NULL
+      AND activity_date <= CURRENT_DATE
     UNION
     SELECT submitted_at::DATE AS active_date
     FROM submissions
     WHERE user_id = $1
-    UNION
-    SELECT enrolled_at::DATE AS active_date
-    FROM course_enrollments
-    WHERE user_id = $1
-    UNION
-    SELECT completed_at::DATE AS active_date
-    FROM course_enrollments
-    WHERE user_id = $1 AND completed_at IS NOT NULL
+      AND submitted_at::DATE <= CURRENT_DATE
   ), numbered_activity AS (
     SELECT active_date,
            active_date - ROW_NUMBER() OVER (ORDER BY active_date)::INTEGER AS streak_group

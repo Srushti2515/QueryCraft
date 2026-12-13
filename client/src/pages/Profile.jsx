@@ -1,7 +1,6 @@
 
 import { useMemo, useState } from 'react';
 import {
-  UserRound,
   Mail,
   CalendarDays,
   Flame,
@@ -12,9 +11,9 @@ import {
   Pencil,
   Save,
   X,
-  ChevronDown,
   Clock3,
 } from 'lucide-react';
+import useDashboardProgress from '../hooks/useDashboardProgress';
 
 const demoProfile = {
   name: 'Your Name',
@@ -24,23 +23,17 @@ const demoProfile = {
   level: 'Beginner',
 };
 
-const getActivityCount = (date, index) => {
-  // Deterministic demo activity. Replace with API data later.
-  const day = date.getDay();
-  const value = (index * 7 + date.getDate() * 3 + date.getMonth() * 11) % 10;
-
-  if (day === 0 || value < 4) return 0;
-  if (value < 6) return 1;
-  if (value < 8) return 2;
-  if (value === 8) return 3;
-  return 4;
-};
+const EMPTY_ACTIVITY_DATES = [];
+const dateKey = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 function Profile({ isDark = false }) {
+  const { progress, loading: progressLoading, error: progressError } = useDashboardProgress();
   const [profile, setProfile] = useState(demoProfile);
   const [formData, setFormData] = useState(demoProfile);
   const [editing, setEditing] = useState(false);
   const [selectedYear, setSelectedYear] = useState(2026);
+  const activityDates = progress?.activityDates ?? EMPTY_ACTIVITY_DATES;
+  const activityDateSet = useMemo(() => new Set(activityDates), [activityDates]);
 
   const colors = isDark
     ? {
@@ -74,43 +67,18 @@ function Profile({ isDark = false }) {
 
     while (cursor <= calendarEnd) {
       const date = new Date(cursor);
-      const index = days.length;
-      const count =
-        date.getFullYear() === selectedYear
-          ? getActivityCount(date, index)
-          : 0;
+      const count = date.getFullYear() === selectedYear && activityDateSet.has(dateKey(date)) ? 1 : 0;
 
       days.push({ date, count });
       cursor.setDate(cursor.getDate() + 1);
     }
 
     return days;
-  }, [selectedYear]);
+  }, [selectedYear, activityDateSet]);
 
-  const totalActivities = activityDays.reduce(
-    (total, day) => total + day.count,
-    0
-  );
+  const totalActivities = Number(progress?.summary?.totalSubmissions) || 0;
 
   const activeDays = activityDays.filter((day) => day.count > 0).length;
-
-  const getStreaks = () => {
-    let longest = 0;
-    let current = 0;
-
-    activityDays.forEach((day) => {
-      if (day.count > 0) {
-        current += 1;
-        longest = Math.max(longest, current);
-      } else {
-        current = 0;
-      }
-    });
-
-    return { longest };
-  };
-
-  const { longest } = getStreaks();
 
   const getLevelColor = (count) => {
     if (count === 0) return colors.empty;
@@ -291,32 +259,32 @@ function Profile({ isDark = false }) {
           <StatCard
             icon={<Flame size={19} />}
             label="Current streak"
-            value="5 days"
-            note="Consecutive active days"
+            value={progressLoading ? '…' : progressError ? '—' : `${progress?.streak?.currentDays ?? 0} days`}
+            note={progressError ? 'Streak data unavailable' : 'Consecutive practice and learning days'}
             colors={colors}
             accent="#D6A65D"
           />
           <StatCard
             icon={<Target size={19} />}
             label="Active days"
-            value={activeDays}
+            value={progressLoading ? '…' : progressError ? '—' : activeDays}
             note={`In ${selectedYear}`}
             colors={colors}
             accent="#2F7D78"
           />
           <StatCard
             icon={<Code2 size={19} />}
-            label="SQL activities"
-            value={totalActivities}
-            note="Illustrative demo count"
+            label="SQL submissions"
+            value={progressLoading ? '…' : progressError ? '—' : totalActivities}
+            note="Recorded attempts"
             colors={colors}
             accent="#477DA8"
           />
           <StatCard
             icon={<Trophy size={19} />}
             label="Longest streak"
-            value={`${longest} days`}
-            note="Based on displayed demo data"
+            value={progressLoading ? '…' : progressError ? '—' : `${progress?.streak?.longestDays ?? 0} days`}
+            note={progressError ? 'Streak data unavailable' : 'Longest recorded practice streak'}
             colors={colors}
             accent="#B58A48"
           />

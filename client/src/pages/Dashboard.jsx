@@ -9,6 +9,7 @@ import PracticeQuestions from './PracticeQuestions'
 import SQLPlayground from './SQLPlayground'
 import SQLAssistant from './SQLAssistant'
 import CourseDetails from './CourseDetails'
+import Preferences from './Preferences'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { applyDocumentTheme, cacheSelectedTheme, readInitialTheme } from '../utils/themePreference'
 import {
@@ -303,11 +304,63 @@ function Dashboard() {
   const [mobileMenu, setMobileMenu] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   const [showNotifications, setShowNotifications] = useState(false)
+  const [learningReminder, setLearningReminder] = useState({ due: false, loading: true, error: '' })
+  const [reminderReloadKey, setReminderReloadKey] = useState(0)
 
   const handleLogout = () => {
     localStorage.removeItem('querycraft_token')
     localStorage.removeItem('querycraft_user')
     navigate('/login', { replace: true })
+  }
+
+  useEffect(() => {
+    const controller = new AbortController()
+    let active = true
+    const checkReminder = async () => {
+      try {
+        const token = localStorage.getItem('querycraft_token')
+        if (!token) throw new Error('Please log in again to check your reminders.')
+        const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+        const response = await fetch(`${apiUrl}/preferences/reminders/check`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          signal: controller.signal,
+        })
+        const data = await response.json()
+        if (!response.ok || !data.success || !data.reminder) {
+          throw new Error(data.message || 'Unable to check your learning reminder.')
+        }
+        if (active) setLearningReminder({ due: data.reminder.reminderDue === true, loading: false, error: '' })
+      } catch (error) {
+        if (active && error.name !== 'AbortError') {
+          setLearningReminder({ due: false, loading: false, error: error.message || 'Unable to check your learning reminder.' })
+        }
+      }
+    }
+    checkReminder()
+    const intervalId = window.setInterval(checkReminder, 5 * 60 * 1000)
+    return () => {
+      active = false
+      controller.abort()
+      window.clearInterval(intervalId)
+    }
+  }, [reminderReloadKey, statsReloadKey])
+
+  const dismissLearningReminder = async () => {
+    setLearningReminder((previous) => ({ ...previous, loading: true, error: '' }))
+    try {
+      const token = localStorage.getItem('querycraft_token')
+      const apiUrl = (import.meta.env.VITE_API_URL || 'http://localhost:5000/api').replace(/\/$/, '')
+      const response = await fetch(`${apiUrl}/preferences/reminders/dismiss`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const data = await response.json()
+      if (!response.ok || !data.success) throw new Error(data.message || 'Unable to dismiss your reminder.')
+      setLearningReminder({ due: false, loading: false, error: '' })
+    } catch (error) {
+      setLearningReminder((previous) => ({ ...previous, loading: false, error: error.message || 'Unable to dismiss your reminder.' }))
+    }
   }
 
   const theme = isDark
@@ -603,7 +656,7 @@ function Dashboard() {
                     aria-label="Notifications"
                   >
                     <Bell size={18} />
-                    <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#D6A65D]" />
+                    {learningReminder.due ? <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#D6A65D]" /> : null}
                   </button>
 
                   {showNotifications && (
@@ -611,9 +664,25 @@ function Dashboard() {
                       <p className={`mb-2 text-sm font-semibold ${theme.text}`}>
                         Notifications
                       </p>
-                      <p className={`text-xs leading-5 ${theme.muted}`}>
-                        You're all caught up. New learning updates will appear here.
-                      </p>
+                      {learningReminder.due ? (
+                        <>
+                          <p className={`text-xs leading-5 ${theme.muted}`}>You have not practised SQL today yet. A short practice session can keep your learning streak going.</p>
+                          <button
+                            type="button"
+                            onClick={dismissLearningReminder}
+                            disabled={learningReminder.loading}
+                            className="mt-3 rounded-md bg-[#245B73] px-3 py-2 text-xs font-semibold text-white disabled:opacity-60"
+                          >
+                            {learningReminder.loading ? 'Please wait…' : 'Dismiss reminder'}
+                          </button>
+                        </>
+                      ) : learningReminder.error ? (
+                        <p role="alert" className="text-xs leading-5 text-rose-500">{learningReminder.error}</p>
+                      ) : learningReminder.loading ? (
+                        <p className={`text-xs leading-5 ${theme.muted}`}>Checking your learning reminder…</p>
+                      ) : (
+                        <p className={`text-xs leading-5 ${theme.muted}`}>You're all caught up. New learning updates will appear here.</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -713,6 +782,8 @@ function Dashboard() {
 />
 ) : activePage === 'AI SQL Assistant' ? (
   <SQLAssistant isDark={isDark} theme={theme} />
+) : activePage === 'Preferences' ? (
+  <Preferences theme={theme} isDark={isDark} onSaved={() => setReminderReloadKey((key) => key + 1)} />
 ) : (
   <SectionPlaceholder
     page={activePage}

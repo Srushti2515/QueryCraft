@@ -170,8 +170,8 @@ try {
   );
   referenceUserId = referenceUserResult.rows[0].id;
 
-  const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
-  const referenceToken = jwt.sign({ userId: referenceUserId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const token = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '30m' });
+  const referenceToken = jwt.sign({ userId: referenceUserId }, process.env.JWT_SECRET, { expiresIn: '30m' });
   server = app.listen(0, '127.0.0.1');
   await new Promise((resolve, reject) => {
     server.once('listening', resolve);
@@ -554,7 +554,7 @@ try {
   assert.deepEqual([invalidColumn.status, invalidColumn.passedTestCases, invalidColumn.totalTestCases], ['Failed', 0, 2]);
   assert.match(invalidColumn.feedback, /column could not be found/i);
 
-  const refreshedToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const refreshedToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '30m' });
   const refreshedUserQuestions = await getQuestions(baseUrl, refreshedToken);
   const beforeReferenceSubmissions = await getQuestions(baseUrl, referenceToken);
   assert.deepEqual(progressCounts(refreshedUserQuestions), {
@@ -651,6 +651,28 @@ try {
   assert.ok(userDashboardProgress.recentActivity.some((item) => item.status === 'Attempted'));
   assert.ok(userDashboardProgress.recentActivity.some((item) => item.status === 'Solved'));
   assert.equal(userDashboardProgress.summary.currentStreak, 1, 'Submissions today should start a one-day streak.');
+  assert.deepEqual(
+    [userDashboardProgress.streak.currentDays, userDashboardProgress.streak.longestDays],
+    [1, 1],
+    'Multiple attempts on the same date count as one active streak day.'
+  );
+  assert.equal(new Set(userDashboardProgress.activityDates).size, userDashboardProgress.activityDates.length);
+  const activeUserReminderPreference = await fetch(`${baseUrl}/api/preferences/reminders`, {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${refreshedToken}`,
+    },
+    body: JSON.stringify({ enabled: true, time: '00:00', timeZone: 'UTC' }),
+  });
+  assert.equal(activeUserReminderPreference.status, 200);
+  const activeUserReminderCheck = await fetch(`${baseUrl}/api/preferences/reminders/check`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${refreshedToken}` },
+  });
+  const activeUserReminderData = await activeUserReminderCheck.json();
+  assert.equal(activeUserReminderData.reminder.activityToday, true, 'A recorded SQL submission counts as practice activity for the reminder date.');
+  assert.equal(activeUserReminderData.reminder.reminderDue, false, 'A practice activity suppresses that day’s reminder.');
   assert.deepEqual(
     [
       otherUserDashboardProgress.summary.totalQuestionsAttempted,
@@ -791,7 +813,7 @@ try {
       `${title} should unlock only after the successful question evaluations reach its threshold.`
     );
   }
-  const referenceRefreshToken = jwt.sign({ userId: referenceUserId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const referenceRefreshToken = jwt.sign({ userId: referenceUserId }, process.env.JWT_SECRET, { expiresIn: '30m' });
   const referenceProgressAfterRefresh = await getDashboardProgress(baseUrl, referenceRefreshToken);
   assert.deepEqual(
     referenceProgressAfterRefresh.achievements.map((item) => [item.title, item.unlockedAt]),
@@ -904,6 +926,11 @@ try {
     [userId]
   );
   const progressWithSevenActivityDays = await getDashboardProgress(baseUrl, refreshedToken);
+  assert.deepEqual(
+    [progressWithSevenActivityDays.streak.currentDays, progressWithSevenActivityDays.streak.longestDays],
+    [7, 7],
+    'Consecutive submission and learning dates should produce accurate current and longest streaks.'
+  );
   assert.ok(progressWithSevenActivityDays.achievements.find((item) => item.title === '3-Day Learning Streak')?.unlockedAt);
   assert.ok(progressWithSevenActivityDays.achievements.find((item) => item.title === '7-Day Learning Streak')?.unlockedAt);
 
@@ -1008,12 +1035,45 @@ try {
     monthlyDatabaseTotals.rows[0],
     'The current-month chart totals should match PostgreSQL from the first of the month through the database date.'
   );
-  const chartRefreshToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '5m' });
+  const chartRefreshToken = jwt.sign({ userId }, process.env.JWT_SECRET, { expiresIn: '30m' });
   const chartProgressAfterRefresh = await getDashboardProgress(baseUrl, chartRefreshToken);
   assert.equal(chartProgressAfterRefresh.activityAsOfDate, chartUserProgress.activityAsOfDate);
   assert.deepEqual(chartProgressAfterRefresh.activityByDate, chartUserProgress.activityByDate);
 
-  console.log(`SQL Playground, progress, and chart integration checks passed: authenticated weekly/monthly activity totals and date boundaries, per-user achievement thresholds, submission scoring, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
+  await pool.query('DELETE FROM submissions WHERE user_id = $1', [referenceUserId]);
+  await pool.query('DELETE FROM learning_activity WHERE user_id = $1', [referenceUserId]);
+  await pool.query(
+    `INSERT INTO learning_activity (user_id, activity_type, activity_date)
+     VALUES ($1, 'quiz_completed', CURRENT_DATE),
+            ($1, 'lesson_completed', CURRENT_DATE)`,
+    [referenceUserId]
+  );
+  const firstReferenceActivity = await getDashboardProgress(baseUrl, referenceToken);
+  assert.deepEqual(
+    [firstReferenceActivity.streak.currentDays, firstReferenceActivity.streak.longestDays],
+    [1, 1],
+    'A new user’s first learning activity starts both streaks at one.'
+  );
+  await pool.query(
+    `DELETE FROM learning_activity WHERE user_id = $1`,
+    [referenceUserId]
+  );
+  await pool.query(
+    `INSERT INTO learning_activity (user_id, activity_type, activity_date)
+     VALUES ($1, 'quiz_completed', CURRENT_DATE - 4),
+            ($1, 'quiz_completed', CURRENT_DATE - 3)`,
+    [referenceUserId]
+  );
+  const missedDayProgress = await getDashboardProgress(baseUrl, referenceToken);
+  assert.deepEqual(
+    [missedDayProgress.streak.currentDays, missedDayProgress.streak.longestDays],
+    [0, 2],
+    'After missed days, current streak resets while the longest historical streak remains.'
+  );
+  const refreshedReferenceProgress = await getDashboardProgress(baseUrl, jwt.sign({ userId: referenceUserId }, process.env.JWT_SECRET, { expiresIn: '30m' }));
+  assert.deepEqual(refreshedReferenceProgress.streak, missedDayProgress.streak, 'Streak values persist when progress is fetched again after refresh.');
+
+  console.log(`SQL Playground, progress, chart, and streak integration checks passed: activity date deduplication, current/longest streak rules, missed-day resets, user isolation, weekly/monthly date boundaries, submission scoring, and all ${questionAuditRows.length} sample datasets plus public/hidden evaluations. Audit: src/tests/question-audit-report.md`);
 } catch (error) {
   console.error('SQL submission integration check failed:', error.stack || error.code || error.message || 'Unexpected integration check error.');
   process.exitCode = 1;

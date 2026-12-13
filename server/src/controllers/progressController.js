@@ -83,22 +83,10 @@ export const getDashboardProgress = async (req, res) => {
         `WITH activity_dates AS (
            SELECT activity_date AS active_date
            FROM learning_activity
-           WHERE user_id = $1
+           WHERE user_id = $1 AND activity_date IS NOT NULL
            UNION
            SELECT submitted_at::DATE AS active_date
            FROM submissions
-           WHERE user_id = $1
-           UNION
-           SELECT enrolled_at::DATE AS active_date
-           FROM course_enrollments
-           WHERE user_id = $1
-           UNION
-           SELECT completed_at::DATE AS active_date
-           FROM course_enrollments
-           WHERE user_id = $1 AND completed_at IS NOT NULL
-           UNION
-           SELECT unlocked_at::DATE AS active_date
-           FROM user_achievements
            WHERE user_id = $1
          ), latest AS (
            SELECT MAX(active_date) AS last_active
@@ -121,11 +109,28 @@ export const getDashboardProgress = async (req, res) => {
            FROM latest
            LEFT JOIN ranked ON TRUE
            GROUP BY latest.last_active
+         ), numbered_activity AS (
+           SELECT active_date,
+                  active_date - ROW_NUMBER() OVER (ORDER BY active_date)::INTEGER AS streak_group
+           FROM activity_dates
+           WHERE active_date <= CURRENT_DATE
+         ), streak_lengths AS (
+           SELECT COUNT(*)::INTEGER AS length
+           FROM numbered_activity
+           GROUP BY streak_group
+         ), longest_streak AS (
+           SELECT COALESCE(MAX(length), 0)::INTEGER AS longest
+           FROM streak_lengths
          )
          SELECT TO_CHAR(d.active_date, 'YYYY-MM-DD') AS date,
-                streak.current_streak
+                streak.current_streak,
+                longest_streak.longest AS longest_streak,
+                TO_CHAR(latest.last_active, 'YYYY-MM-DD') AS last_active_date
          FROM activity_dates d
          CROSS JOIN streak
+         CROSS JOIN longest_streak
+         CROSS JOIN latest
+         WHERE d.active_date <= CURRENT_DATE
          ORDER BY d.active_date`,
         [userId]
       ),
@@ -291,11 +296,18 @@ export const getDashboardProgress = async (req, res) => {
           : 0,
       }
     })
+    const streak = {
+      currentDays: activityDatesResult.rows[0]?.current_streak ?? 0,
+      longestDays: activityDatesResult.rows[0]?.longest_streak ?? 0,
+      lastActiveDate: activityDatesResult.rows[0]?.last_active_date ?? null,
+      asOfDate: summaryResult.rows[0].activity_as_of_date,
+    }
 
     return res.status(200).json({
       success: true,
       progress: {
         activityAsOfDate: summaryResult.rows[0].activity_as_of_date,
+        streak,
         summary: {
           totalQuestionsAttempted:
             summaryResult.rows[0].total_questions_attempted,
@@ -309,7 +321,7 @@ export const getDashboardProgress = async (req, res) => {
           coursesEnrolled: courseResult.rows[0].enrolled,
           overallLearningProgress:
             courseResult.rows[0].overall_learning_progress,
-          currentStreak: activityDatesResult.rows[0]?.current_streak ?? 0,
+          currentStreak: streak.currentDays,
         },
         courses: coursesResult.rows,
         activityByDate: activityResult.rows,

@@ -10,6 +10,7 @@
     "seed:courses": "node src/config/seedCourses.js",
     "seed:achievements": "node src/config/seedAchievements.js",
     "test:course-enrollments": "node src/tests/courseEnrollment.integration.js",
+    "test:streak-reminders": "node src/tests/streakReminder.integration.js",
     "test:sql-submissions": "node src/tests/sqlSubmission.integration.js",
     "test:ai-assistant": "node src/tests/aiAssistant.integration.js"
   },

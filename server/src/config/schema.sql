@@ -13,6 +13,11 @@ CREATE TABLE users (
     bio TEXT,
     theme_preference VARCHAR(5) NOT NULL DEFAULT 'light'
         CHECK (theme_preference IN ('light', 'dark')),
+    learning_reminders_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    learning_reminder_time TIME NOT NULL DEFAULT TIME '18:00',
+    learning_reminder_timezone TEXT,
+    last_learning_reminder_date DATE,
+    last_learning_reminder_dismissed_date DATE,
     created_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP
 );
