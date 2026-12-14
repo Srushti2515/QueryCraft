@@ -20,12 +20,19 @@ const app = express();
 app.use(helmet());
 
 
+
 // 2. CORS configuration
-app.use(
-  cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5174',
-  })
-);
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'https://query-craft-omega.vercel.app'
+];
+
+app.use(cors({
+  origin: allowedOrigins,
+  credentials: true
+}));
+
 
 // 3. Parse incoming JSON requests
 app.use(express.json());
